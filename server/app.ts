@@ -239,6 +239,25 @@ function validateContact(phone: string): string | null {
   return null;
 }
 
+const MAX_ROLL_LENGTH = 30;
+const ROLL_NUMBER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9\s\-_/]*$/;
+
+function sanitizeRollNumber(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/\s+/g, ' ').trim();
+}
+
+function validateRollNumber(rollNumber: string): string | null {
+  if (!rollNumber) return 'Student Roll No. is required.';
+  if (rollNumber.length > MAX_ROLL_LENGTH) {
+    return `Roll No. must not exceed ${MAX_ROLL_LENGTH} characters.`;
+  }
+  if (!ROLL_NUMBER_PATTERN.test(rollNumber)) {
+    return 'Roll No. may contain letters, numbers, spaces, hyphens (-), underscores (_), and slashes (/).';
+  }
+  return null;
+}
+
 function detectImageMagic(buf: Buffer): string | null {
   if (buf.length < 12) return null;
   if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
@@ -296,8 +315,13 @@ function parseDataUrlImage(raw: unknown): { image?: ParsedImage; error?: string 
   return { image: { mimeType: actualMime, buffer } };
 }
 
-function formatRollNumber(year: number, sequence: number): string {
-  return `BFCTC-${year}-${String(sequence).padStart(4, '0')}`;
+function isUniqueViolation(error: unknown): boolean {
+  return Boolean(
+    error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      (error as { code?: unknown }).code === '23505',
+  );
 }
 
 function isSafeId(id: string): boolean {
@@ -554,6 +578,7 @@ export function createApiApp(): Express {
     const fullName = sanitizeFullName(req.body?.fullName);
     const course = req.body?.course;
     const contactNumber = sanitizeContactNumber(req.body?.contactNumber);
+    const rollNumber = sanitizeRollNumber(req.body?.rollNumber);
 
     const nameErr = validateName(fullName);
     if (nameErr) {
@@ -570,6 +595,11 @@ export function createApiApp(): Express {
       res.status(400).json({ error: phoneErr });
       return;
     }
+    const rollErr = validateRollNumber(rollNumber);
+    if (rollErr) {
+      res.status(400).json({ error: rollErr });
+      return;
+    }
 
     const parsedPhoto = parseDataUrlImage(req.body?.photoDataUrl);
     if (parsedPhoto.error || !parsedPhoto.image) {
@@ -582,22 +612,22 @@ export function createApiApp(): Express {
     const cardUploadToken = crypto.randomBytes(24).toString('base64url');
     const cardUploadTokenHash = sha256Hex(cardUploadToken);
     const photographURL = `/api/media/${photoId}`;
-    const currentYear = new Date().getFullYear();
 
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
 
-      const counterRes = await client.query(
-        `INSERT INTO roll_number_counters (year, last_allocated_number)
-         VALUES ($1, 1)
-         ON CONFLICT (year)
-         DO UPDATE SET last_allocated_number = roll_number_counters.last_allocated_number + 1
-         RETURNING last_allocated_number`,
-        [currentYear],
+      const duplicate = await client.query(
+        'SELECT 1 FROM students WHERE LOWER(roll_number) = LOWER($1) LIMIT 1',
+        [rollNumber],
       );
-      const nextNum = Number(counterRes.rows[0].last_allocated_number);
-      const rollNumber = formatRollNumber(currentYear, nextNum);
+      if (duplicate.rowCount && duplicate.rowCount > 0) {
+        await client.query('ROLLBACK');
+        res.status(409).json({
+          error: 'This Roll No. is already registered. Please enter a unique Roll No.',
+        });
+        return;
+      }
 
       await client.query(
         `INSERT INTO media_assets (id, mime_type, data) VALUES ($1, $2, $3)`,
@@ -620,6 +650,12 @@ export function createApiApp(): Express {
       });
     } catch (error) {
       await client.query('ROLLBACK');
+      if (isUniqueViolation(error)) {
+        res.status(409).json({
+          error: 'This Roll No. is already registered. Please enter a unique Roll No.',
+        });
+        return;
+      }
       console.error('Student registration error:', error);
       res.status(500).json({ error: 'Unable to save registration. Please try again.' });
     } finally {
@@ -759,6 +795,8 @@ export function createApiApp(): Express {
     const course = req.body?.course;
     const contactNumber = sanitizeContactNumber(req.body?.contactNumber);
     const status = req.body?.status === 'disabled' ? 'disabled' : 'active';
+    const hasRollInput = req.body?.rollNumber !== undefined;
+    const nextRollInput = hasRollInput ? sanitizeRollNumber(req.body?.rollNumber) : '';
 
     const nameErr = validateName(fullName);
     if (nameErr) {
@@ -775,6 +813,13 @@ export function createApiApp(): Express {
       res.status(400).json({ error: phoneErr });
       return;
     }
+    if (hasRollInput) {
+      const rollErr = validateRollNumber(nextRollInput);
+      if (rollErr) {
+        res.status(400).json({ error: rollErr });
+        return;
+      }
+    }
 
     let replacementPhoto: ParsedImage | null = null;
     if (typeof req.body?.photoDataUrl === 'string' && req.body.photoDataUrl.length > 0) {
@@ -790,13 +835,31 @@ export function createApiApp(): Express {
     try {
       await client.query('BEGIN');
       const existingRes = await client.query(
-        'SELECT photograph_url FROM students WHERE id = $1 FOR UPDATE',
+        'SELECT photograph_url, roll_number FROM students WHERE id = $1 FOR UPDATE',
         [id],
       );
       if (existingRes.rowCount === 0) {
         await client.query('ROLLBACK');
         res.status(404).json({ error: 'Student record not found.' });
         return;
+      }
+
+      const rollNumberToSave = hasRollInput
+        ? nextRollInput
+        : String(existingRes.rows[0].roll_number);
+
+      if (hasRollInput) {
+        const duplicate = await client.query(
+          'SELECT 1 FROM students WHERE LOWER(roll_number) = LOWER($1) AND id <> $2 LIMIT 1',
+          [rollNumberToSave, id],
+        );
+        if (duplicate.rowCount && duplicate.rowCount > 0) {
+          await client.query('ROLLBACK');
+          res.status(409).json({
+            error: 'Another student is already registered with this Roll No.',
+          });
+          return;
+        }
       }
 
       let nextPhotoUrl = String(existingRes.rows[0].photograph_url);
@@ -813,10 +876,10 @@ export function createApiApp(): Express {
 
       const updated = await client.query(
         `UPDATE students
-         SET full_name = $1, course = $2, contact_number = $3, photograph_url = $4, status = $5, updated_at = NOW()
-         WHERE id = $6
+         SET full_name = $1, course = $2, contact_number = $3, roll_number = $4, photograph_url = $5, status = $6, updated_at = NOW()
+         WHERE id = $7
          RETURNING id, full_name, photograph_url, course, contact_number, roll_number, status, id_card_url, created_at, updated_at`,
-        [fullName, course, contactNumber, nextPhotoUrl, status, id],
+        [fullName, course, contactNumber, rollNumberToSave, nextPhotoUrl, status, id],
       );
 
       if (oldPhotoId) {
@@ -827,6 +890,12 @@ export function createApiApp(): Express {
       res.json({ student: mapStudentRow(updated.rows[0] as StudentRow) });
     } catch (error) {
       await client.query('ROLLBACK');
+      if (isUniqueViolation(error)) {
+        res.status(409).json({
+          error: 'Another student is already registered with this Roll No.',
+        });
+        return;
+      }
       console.error('Update student error:', error);
       res.status(500).json({ error: 'Unable to update student record.' });
     } finally {

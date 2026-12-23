@@ -25,9 +25,9 @@ export function HomePage({ onNavigate, onSelectCourseToRegister }: HomePageProps
                 Student Registration &amp; Official ID Card Portal
               </h1>
               <p className="mt-5 max-w-xl text-base leading-relaxed text-slate-600">
-                Submit your four required enrollment details to receive an automatically
-                allocated BFCTC roll number and a print-ready, single-sided CR80 identity
-                card ready for instant download or printing.
+                Submit your five required enrollment details including your Roll No. to
+                receive a print-ready, single-sided CR80 identity card ready for instant
+                download or printing.
               </p>
 
               <div className="mt-8 flex flex-wrap items-center gap-4">
@@ -78,10 +78,10 @@ export function HomePage({ onNavigate, onSelectCourseToRegister }: HomePageProps
               <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#0891b2]" aria-hidden="true" />
               <div>
                 <h2 className="font-display text-sm font-bold text-[#0b1f4d]">
-                  Atomic Roll Numbering
+                  Custom Roll Number Entry
                 </h2>
                 <p className="mt-1 text-sm text-slate-600">
-                  Unique sequential IDs (<span className="font-mono text-xs tabular-nums">BFCTC-2026-0001</span>) generated without duplicates.
+                  Enter your student Roll No. directly during registration with duplicate protection.
                 </p>
               </div>
             </div>

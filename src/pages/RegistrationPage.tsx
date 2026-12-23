@@ -9,9 +9,11 @@ import type { StudentRecord } from '../types/student';
 import {
   sanitizeContactNumber,
   sanitizeFullName,
+  sanitizeRollNumber,
   validateContactNumber,
   validateCourse,
   validatePhotoFile,
+  validateRollNumber,
   validateStudentName,
 } from '../utils/validation';
 
@@ -26,6 +28,7 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
   const [fullName, setFullName] = useState('');
   const [course, setCourse] = useState<string>(initialCourse);
   const [contactNumber, setContactNumber] = useState('');
+  const [rollNumber, setRollNumber] = useState('');
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState('');
 
@@ -33,6 +36,7 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
     fullName?: string | null;
     course?: string | null;
     contactNumber?: string | null;
+    rollNumber?: string | null;
     photoFile?: string | null;
   }>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -84,6 +88,7 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
       photoFile: validatePhotoFile(photoFile),
       course: validateCourse(course),
       contactNumber: validateContactNumber(contactNumber),
+      rollNumber: validateRollNumber(rollNumber),
     };
     setErrors(nextErrors);
 
@@ -91,7 +96,8 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
       nextErrors.fullName ||
       nextErrors.photoFile ||
       nextErrors.course ||
-      nextErrors.contactNumber
+      nextErrors.contactNumber ||
+      nextErrors.rollNumber
     ) {
       return;
     }
@@ -102,6 +108,7 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
         fullName: sanitizeFullName(fullName),
         course,
         contactNumber: sanitizeContactNumber(contactNumber),
+        rollNumber: sanitizeRollNumber(rollNumber),
         photoFile,
       });
       onSuccess(created);
@@ -121,13 +128,13 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
           Student Registration
         </h1>
         <p className="mt-2 text-sm text-slate-600">
-          Complete the four required fields below. Your unique roll number and single-sided
-          CR80 identity card will be generated immediately upon submission.
+          Complete the five required fields below. Enter your Roll No. manually and your
+          single-sided CR80 identity card will be generated immediately upon submission.
         </p>
       </div>
 
       <div className="mt-8 grid items-start gap-8 lg:grid-cols-[1.15fr_0.85fr]">
-        {/* Strictly ONLY the 4 required fields */}
+        {/* Strictly ONLY the 5 required fields */}
         <form
           onSubmit={handleSubmit}
           noValidate
@@ -290,7 +297,7 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
                   setErrors((prev) => ({ ...prev, contactNumber: null }));
                 }
               }}
-              placeholder="e.g. 9876543210"
+              placeholder="XXXXXXXXXX"
               aria-invalid={Boolean(errors.contactNumber)}
               className={`mt-2 block min-h-[44px] w-full rounded-lg border px-3.5 py-2.5 text-sm font-mono tabular-nums text-slate-900 placeholder:text-slate-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0891b2] ${
                 errors.contactNumber ? 'border-red-400' : 'border-slate-300 hover:border-slate-400'
@@ -298,6 +305,43 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
             />
             {errors.contactNumber && (
               <p className="mt-1.5 text-xs font-medium text-red-600">{errors.contactNumber}</p>
+            )}
+          </div>
+
+          {/* Field 5: Student Roll No. */}
+          <div>
+            <label
+              htmlFor="student-roll-number"
+              className="block text-sm font-semibold text-[#0b1f4d]"
+            >
+              5. Roll No. <span className="text-red-600">*</span>
+            </label>
+            <input
+              id="student-roll-number"
+              name="rollNumber"
+              type="text"
+              required
+              maxLength={30}
+              value={rollNumber}
+              onChange={(e) => {
+                setRollNumber(e.target.value);
+                if (errors.rollNumber) {
+                  setErrors((prev) => ({ ...prev, rollNumber: null }));
+                }
+                if (submitError) setSubmitError(null);
+              }}
+              placeholder="XXXX"
+              aria-invalid={Boolean(errors.rollNumber)}
+              className={`mt-2 block min-h-[44px] w-full rounded-lg border px-3.5 py-2.5 text-sm font-mono tabular-nums text-slate-900 placeholder:text-slate-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0891b2] ${
+                errors.rollNumber ? 'border-red-400' : 'border-slate-300 hover:border-slate-400'
+              }`}
+            />
+            {errors.rollNumber ? (
+              <p className="mt-1.5 text-xs font-medium text-red-600">{errors.rollNumber}</p>
+            ) : (
+              <p className="mt-1.5 text-xs text-slate-500">
+                Enter your assigned student Roll No. (letters, numbers, -, _, or /).
+              </p>
             )}
           </div>
 
@@ -338,16 +382,20 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
                   photographURL: photoPreviewUrl || INSTITUTE.samplePreviewPhotoPath,
                   course: (course || 'ADCA — Advanced Diploma in Computer Application') as CourseName,
                   contactNumber: contactNumber.trim() || '9876543210',
-                  rollNumber: `BFCTC-${currentYear}-0001`,
+                  rollNumber: sanitizeRollNumber(rollNumber) || `BFCTC-${currentYear}-0001`,
                 }}
               />
             </div>
           </div>
 
           <p className="mt-4 text-center text-xs text-slate-500">
-            {photoPreviewUrl || fullName.trim() || course || contactNumber.trim()
-              ? 'Single-sided portrait format. Exact roll number is assigned automatically on submission.'
-              : 'Sample preview shown. Your uploaded photo, details, and roll number replace this preview.'}
+            {photoPreviewUrl ||
+            fullName.trim() ||
+            course ||
+            contactNumber.trim() ||
+            rollNumber.trim()
+              ? 'Single-sided portrait format showing your entered details and Roll No.'
+              : 'Sample preview shown. Your uploaded photo, details, and Roll No. replace this preview.'}
           </p>
         </aside>
       </div>

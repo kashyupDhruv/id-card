@@ -7,6 +7,8 @@ export const FIELD_LIMITS = {
   fullNameMax: 100,
   contactPattern: /^[+]?[0-9\s\-]{10,16}$/,
   rollPattern: /^BFCTC-[0-9]{4}-[0-9]{4,}$/,
+  manualRollMax: 30,
+  manualRollPattern: /^[A-Za-z0-9][A-Za-z0-9\s\-_/]*$/,
   idPattern: /^[a-zA-Z0-9_\-]+$/,
 } as const;
 
@@ -15,6 +17,10 @@ export function sanitizeFullName(raw: string): string {
 }
 
 export function sanitizeContactNumber(raw: string): string {
+  return raw.replace(/\s+/g, ' ').trim();
+}
+
+export function sanitizeRollNumber(raw: string): string {
   return raw.replace(/\s+/g, ' ').trim();
 }
 
@@ -51,6 +57,20 @@ export function validateContactNumber(phone: string): string | null {
 export function validateCourse(course: string): string | null {
   if (!course || !isApprovedCourse(course)) {
     return 'Please select one of the 13 approved BFCTC courses.';
+  }
+  return null;
+}
+
+export function validateRollNumber(rollNumber: string): string | null {
+  const cleaned = sanitizeRollNumber(rollNumber);
+  if (!cleaned) {
+    return 'Please enter your Roll No.';
+  }
+  if (cleaned.length > FIELD_LIMITS.manualRollMax) {
+    return `Roll No. must not exceed ${FIELD_LIMITS.manualRollMax} characters.`;
+  }
+  if (!FIELD_LIMITS.manualRollPattern.test(cleaned)) {
+    return 'Roll No. may contain letters, numbers, spaces, hyphens (-), underscores (_), and slashes (/).';
   }
   return null;
 }

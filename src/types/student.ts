@@ -24,6 +24,7 @@ export interface StudentRegistrationInput {
   fullName: string;
   course: string;
   contactNumber: string;
+  rollNumber: string;
   photoFile: File | null;
 }
 
@@ -31,6 +32,7 @@ export interface StudentUpdateInput {
   fullName: string;
   course: string;
   contactNumber: string;
+  rollNumber?: string;
   status: StudentStatus;
   photoFile?: File | null;
 }

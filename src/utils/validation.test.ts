@@ -6,9 +6,11 @@ import {
   filterAndSortStudents,
   filterCourses,
   formatRollNumber,
+  sanitizeRollNumber,
   validateContactNumber,
   validateCourse,
   validatePhotoFile,
+  validateRollNumber,
   validateStudentName,
 } from './validation';
 import type { StudentRecord } from '../types/student';
@@ -68,6 +70,18 @@ test('validateCourse only accepts approved courses', () => {
   assert.ok(validateCourse('Photoshop Basics'));
   assert.equal(validateCourse('Artificial Intelligence (AI)'), null);
   assert.equal(validateCourse('Full Stack Development'), null);
+});
+
+test('validateRollNumber validates student-entered Roll No.', () => {
+  assert.ok(validateRollNumber(''));
+  assert.ok(validateRollNumber('   '));
+  assert.ok(validateRollNumber('-badstart'));
+  assert.ok(validateRollNumber('bad@char!'));
+  assert.ok(validateRollNumber('A'.repeat(31)));
+  assert.equal(sanitizeRollNumber('  BFCTC-2026-0042  '), 'BFCTC-2026-0042');
+  assert.equal(validateRollNumber('101'), null);
+  assert.equal(validateRollNumber('BFCTC-2026-0042'), null);
+  assert.equal(validateRollNumber('DCA/2026/07'), null);
 });
 
 test('validatePhotoFile accepts JPG/JPEG/PNG/WEBP within 5MB', () => {

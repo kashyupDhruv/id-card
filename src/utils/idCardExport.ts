@@ -55,12 +55,17 @@ export function downloadDataUrl(dataUrl: string, fileName: string): void {
   document.body.removeChild(link);
 }
 
+function sanitizeFilenamePart(value: string): string {
+  const cleaned = value.trim().replace(/[^A-Za-z0-9\-_]+/g, '-').replace(/^-+|-+$/g, '');
+  return cleaned || 'student';
+}
+
 export async function downloadIdCardPngFromElement(
   cardElement: HTMLElement,
   rollNumber: string,
 ): Promise<string> {
   const dataUrl = await captureIdCardPngDataUrl(cardElement);
-  downloadDataUrl(dataUrl, `${rollNumber}-ID-Card.png`);
+  downloadDataUrl(dataUrl, `${sanitizeFilenamePart(rollNumber)}-ID-Card.png`);
   return dataUrl;
 }
 
@@ -81,5 +86,5 @@ export async function downloadIdCardPdfFromElement(
   });
 
   pdf.addImage(dataUrl, 'PNG', 0, 0, ID_CARD_SPEC.widthMm, ID_CARD_SPEC.heightMm, undefined, 'FAST');
-  pdf.save(`${rollNumber}-ID-Card.pdf`);
+  pdf.save(`${sanitizeFilenamePart(rollNumber)}-ID-Card.pdf`);
 }

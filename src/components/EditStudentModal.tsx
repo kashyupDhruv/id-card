@@ -7,9 +7,11 @@ import type { StudentRecord, StudentStatus } from '../types/student';
 import {
   sanitizeContactNumber,
   sanitizeFullName,
+  sanitizeRollNumber,
   validateContactNumber,
   validateCourse,
   validatePhotoFile,
+  validateRollNumber,
   validateStudentName,
 } from '../utils/validation';
 
@@ -23,6 +25,7 @@ export function EditStudentModal({ student, onClose, onSaved }: EditStudentModal
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [fullName, setFullName] = useState(student.fullName);
+  const [rollNumber, setRollNumber] = useState(student.rollNumber);
   const [course, setCourse] = useState<string>(student.course);
   const [contactNumber, setContactNumber] = useState(student.contactNumber);
   const [status, setStatus] = useState<StudentStatus>(student.status);
@@ -62,6 +65,7 @@ export function EditStudentModal({ student, onClose, onSaved }: EditStudentModal
 
     const err =
       validateStudentName(fullName) ||
+      validateRollNumber(rollNumber) ||
       validateCourse(course) ||
       validateContactNumber(contactNumber);
     if (err) {
@@ -73,6 +77,7 @@ export function EditStudentModal({ student, onClose, onSaved }: EditStudentModal
     try {
       const updated = await updateStudent(student, {
         fullName: sanitizeFullName(fullName),
+        rollNumber: sanitizeRollNumber(rollNumber),
         course,
         contactNumber: sanitizeContactNumber(contactNumber),
         status,
@@ -142,6 +147,24 @@ export function EditStudentModal({ student, onClose, onSaved }: EditStudentModal
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               className="mt-1.5 block min-h-[42px] w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0891b2]"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="edit-roll-number"
+              className="block text-sm font-semibold text-[#0b1f4d]"
+            >
+              Roll No.
+            </label>
+            <input
+              id="edit-roll-number"
+              type="text"
+              required
+              maxLength={30}
+              value={rollNumber}
+              onChange={(e) => setRollNumber(e.target.value)}
+              className="mt-1.5 block min-h-[42px] w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm font-mono tabular-nums text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0891b2]"
             />
           </div>
 

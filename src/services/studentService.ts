@@ -9,9 +9,11 @@ import type {
 import {
   sanitizeContactNumber,
   sanitizeFullName,
+  sanitizeRollNumber,
   validateContactNumber,
   validateCourse,
   validatePhotoFile,
+  validateRollNumber,
   validateStudentName,
 } from '../utils/validation';
 
@@ -58,6 +60,7 @@ export async function registerStudent(
 ): Promise<StudentRecord> {
   const fullName = sanitizeFullName(input.fullName);
   const contactNumber = sanitizeContactNumber(input.contactNumber);
+  const rollNumber = sanitizeRollNumber(input.rollNumber);
   const course = input.course;
 
   const nameErr = validateStudentName(fullName);
@@ -68,6 +71,9 @@ export async function registerStudent(
 
   const phoneErr = validateContactNumber(contactNumber);
   if (phoneErr) throw new Error(phoneErr);
+
+  const rollErr = validateRollNumber(rollNumber);
+  if (rollErr) throw new Error(rollErr);
 
   const photoErr = validatePhotoFile(input.photoFile);
   if (photoErr || !input.photoFile) {
@@ -84,6 +90,7 @@ export async function registerStudent(
       fullName,
       course,
       contactNumber,
+      rollNumber,
       photoDataUrl,
     }),
   });
@@ -150,6 +157,13 @@ export async function updateStudent(
   const phoneErr = validateContactNumber(contactNumber);
   if (phoneErr) throw new Error(phoneErr);
 
+  let rollNumber: string | undefined;
+  if (typeof input.rollNumber === 'string') {
+    rollNumber = sanitizeRollNumber(input.rollNumber);
+    const rollErr = validateRollNumber(rollNumber);
+    if (rollErr) throw new Error(rollErr);
+  }
+
   let photoDataUrl: string | undefined;
   if (input.photoFile) {
     const photoErr = validatePhotoFile(input.photoFile);
@@ -166,6 +180,7 @@ export async function updateStudent(
         fullName,
         course,
         contactNumber,
+        rollNumber,
         status: input.status,
         photoDataUrl,
       }),

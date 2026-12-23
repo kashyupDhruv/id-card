@@ -1,0 +1,6 @@
+{
+  "name": "Bright Future Computer Training Centre — ID Card Portal",
+  "description": "Student registration, automatic roll number allocation, single-sided CR80 ID card generation, QR verification, and admin management portal for Bright Future Computer Training Centre (BFCTC).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

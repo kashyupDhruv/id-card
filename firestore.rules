@@ -1,0 +1,268 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitive helpers
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidYear(year) {
+      return year is string && year.matches('^20[2-9][0-9]$');
+    }
+
+    function isAdmin() {
+      return isVerifiedEmail() && (
+        request.auth.token.email == 'kashyupkanha21@gmail.com'
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isApprovedCourse(course) {
+      return course is string && course.size() >= 2 && course.size() <= 80 && course in [
+        'CCA — Certificate in Computer Application',
+        'DCA — Diploma in Computer Application',
+        'ADCA — Advanced Diploma in Computer Application',
+        'ADITSM',
+        'Tally & Accounting',
+        'Programming & Logic',
+        'Web Designing',
+        'Web Development',
+        'Full Stack Development',
+        'Artificial Intelligence (AI)',
+        'Cyber Security',
+        'Video Editing',
+        '3D Animation'
+      ];
+    }
+
+    function isValidRollNumber(roll) {
+      return roll is string
+        && roll.size() >= 15
+        && roll.size() <= 32
+        && roll.matches('^BFCTC-[0-9]{4}-[0-9]{4,}$');
+    }
+
+    function isValidPhone(phone) {
+      return phone is string
+        && phone.size() >= 10
+        && phone.size() <= 20
+        && phone.matches('^[+]?[0-9\\s\\-]{10,16}$');
+    }
+
+    function isValidUrlOrEmpty(url) {
+      return url is string
+        && url.size() <= 2048
+        && (url == '' || url.matches('^https://.*'));
+    }
+
+    function isValidStorageCardUrl(url) {
+      return url is string
+        && url.size() > 10
+        && url.size() <= 2048
+        && url.matches('^https://firebasestorage\\.googleapis\\.com/v0/b/gen-lang-client-0758893765\\.firebasestorage\\.app/o/id-cards%2F.*');
+    }
+
+    function isValidStudent(data, studentId) {
+      return data.keys().hasAll([
+          'id',
+          'fullName',
+          'photographURL',
+          'course',
+          'contactNumber',
+          'rollNumber',
+          'status',
+          'idCardURL',
+          'qrVerificationToken',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'fullName',
+          'photographURL',
+          'course',
+          'contactNumber',
+          'rollNumber',
+          'status',
+          'idCardURL',
+          'qrVerificationToken',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == studentId
+        && isValidId(data.id)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+        && data.photographURL is string && data.photographURL.size() >= 1 && data.photographURL.size() <= 2048 && data.photographURL.matches('^https://.*')
+        && isApprovedCourse(data.course)
+        && isValidPhone(data.contactNumber)
+        && isValidRollNumber(data.rollNumber)
+        && data.status is string && data.status in ['active', 'disabled']
+        && isValidUrlOrEmpty(data.idCardURL)
+        && isValidId(data.qrVerificationToken) && data.qrVerificationToken.size() >= 12
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicVerification(data, token) {
+      return data.keys().hasAll([
+          'token',
+          'fullName',
+          'rollNumber',
+          'course',
+          'instituteName',
+          'status',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'token',
+          'fullName',
+          'rollNumber',
+          'course',
+          'instituteName',
+          'status',
+          'updatedAt'
+        ])
+        && data.token == token
+        && isValidId(data.token) && data.token.size() >= 12
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+        && isValidRollNumber(data.rollNumber)
+        && isApprovedCourse(data.course)
+        && data.instituteName == 'Bright Future Computer Training Centre'
+        && data.status is string && data.status in ['active', 'disabled']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminDoc(data, uid) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role'])
+        && data.keys().hasOnly(['uid', 'name', 'email', 'role'])
+        && data.uid == uid
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && data.role is string && data.role in ['admin', 'super_admin'];
+    }
+
+    function isValidCounterDoc(data, year) {
+      return data.keys().hasAll(['year', 'lastAllocatedNumber'])
+        && data.keys().hasOnly(['year', 'lastAllocatedNumber'])
+        && data.year is int
+        && data.year == int(year)
+        && data.lastAllocatedNumber is int
+        && data.lastAllocatedNumber >= 1
+        && data.lastAllocatedNumber <= 999999;
+    }
+
+    // 1. Students (Private PII collection — strict admin-only read/list/edit/delete)
+    match /students/{studentId} {
+      allow get: if isValidId(studentId) && isAdmin();
+      allow list: if isAdmin();
+
+      // Registration enforces strict schema, server timestamps, active initial status,
+      // and atomic creation of the matching non-PII public verification mirror document.
+      allow create: if isValidId(studentId)
+        && isValidStudent(incoming(), studentId)
+        && incoming().status == 'active'
+        && incoming().idCardURL == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/publicVerifications/$(incoming().qrVerificationToken))
+        && getAfter(/databases/$(database)/documents/publicVerifications/$(incoming().qrVerificationToken)).data.fullName == incoming().fullName
+        && getAfter(/databases/$(database)/documents/publicVerifications/$(incoming().qrVerificationToken)).data.rollNumber == incoming().rollNumber
+        && getAfter(/databases/$(database)/documents/publicVerifications/$(incoming().qrVerificationToken)).data.course == incoming().course
+        && getAfter(/databases/$(database)/documents/publicVerifications/$(incoming().qrVerificationToken)).data.status == 'active';
+
+      // Action-based update: Admin full update OR write-once initial ID card URL attachment
+      allow update: if isValidId(studentId)
+        && isValidStudent(incoming(), studentId)
+        && incoming().id == existing().id
+        && incoming().rollNumber == existing().rollNumber
+        && incoming().qrVerificationToken == existing().qrVerificationToken
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'course', 'contactNumber', 'photographURL', 'status', 'idCardURL', 'updatedAt'
+          ]))
+          || (
+            existing().idCardURL == ''
+            && isValidStorageCardUrl(incoming().idCardURL)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['idCardURL', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(studentId) && isAdmin();
+    }
+
+    // 2. Public Verifications (Split non-PII collection — single-doc get by QR token only)
+    match /publicVerifications/{token} {
+      allow get: if isValidId(token) && token.size() >= 12;
+      allow list: if false;
+
+      allow create: if isValidId(token)
+        && token.size() >= 12
+        && isValidPublicVerification(incoming(), token)
+        && incoming().status == 'active'
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(token)
+        && isAdmin()
+        && isValidPublicVerification(incoming(), token)
+        && incoming().token == existing().token
+        && incoming().rollNumber == existing().rollNumber
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'course', 'status', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(token) && isAdmin();
+    }
+
+    // 3. Atomic Roll Number Counters (Strictly monotonic +1 increment)
+    match /rollNumberCounters/{year} {
+      allow get: if isValidYear(year);
+      allow list: if false;
+
+      allow create: if isValidYear(year)
+        && isValidCounterDoc(incoming(), year)
+        && incoming().lastAllocatedNumber == 1;
+
+      allow update: if isValidYear(year)
+        && isValidCounterDoc(incoming(), year)
+        && incoming().year == existing().year
+        && incoming().lastAllocatedNumber == existing().lastAllocatedNumber + 1
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lastAllocatedNumber']);
+
+      allow delete: if false;
+    }
+
+    // 4. Admins registry
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(uid) && isAdmin() && isValidAdminDoc(incoming(), uid);
+      allow delete: if isValidId(uid) && isAdmin() && uid != request.auth.uid;
+    }
+  }
+}

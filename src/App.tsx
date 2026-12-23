@@ -303,6 +303,7 @@ function PortalApp() {
               loading={studentsLoading}
               onNavigate={navigate}
               onStudentUpdated={handleStudentUpdated}
+              onStudentDeleted={handleStudentDeleted}
             />
           )}
         </AdminShell>

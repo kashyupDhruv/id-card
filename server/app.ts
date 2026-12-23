@@ -461,10 +461,9 @@ export function createApiApp(): Express {
     try {
       const envPasscode = Boolean(process.env.ADMIN_PASSCODE?.trim());
       const dbResult = await pool.query(
-        'SELECT email FROM admin_credentials ORDER BY created_at ASC LIMIT 1',
+        'SELECT 1 FROM admin_credentials LIMIT 1',
       );
       const dbClaimed = (dbResult.rowCount ?? 0) > 0;
-      const storedEmail = dbClaimed ? String(dbResult.rows[0].email) : INSTITUTE_ADMIN_EMAIL;
       const configured = dbClaimed || envPasscode;
       const admin = getAuthenticatedAdmin(req);
       res.json({
@@ -472,7 +471,6 @@ export function createApiApp(): Express {
         source: dbClaimed ? 'db' : envPasscode ? 'env' : 'unclaimed',
         authenticated: Boolean(admin),
         admin: admin ? { email: admin.email, role: admin.role } : null,
-        defaultAdminEmail: storedEmail,
       });
     } catch (error) {
       console.error('Auth status error:', error);

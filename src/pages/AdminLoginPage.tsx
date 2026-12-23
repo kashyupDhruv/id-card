@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { AlertCircle, Loader2, Lock, ShieldCheck } from 'lucide-react';
 import { INSTITUTE } from '../constants/institute';
 import { useAuth } from '../context/AuthContext';
@@ -10,7 +10,6 @@ interface AdminLoginPageProps {
 export function AdminLoginPage({ onSignedIn }: AdminLoginPageProps) {
   const {
     authConfigured,
-    defaultAdminEmail,
     authError,
     adminChecking,
     signInAdmin,
@@ -18,17 +17,11 @@ export function AdminLoginPage({ onSignedIn }: AdminLoginPageProps) {
     clearAuthError,
   } = useAuth();
 
-  const [email, setEmail] = useState(defaultAdminEmail || INSTITUTE.adminBootstrapEmail);
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (defaultAdminEmail) {
-      setEmail(defaultAdminEmail);
-    }
-  }, [defaultAdminEmail]);
 
   const isSetupMode = !authConfigured;
 
@@ -110,11 +103,12 @@ export function AdminLoginPage({ onSignedIn }: AdminLoginPageProps) {
             <input
               id="admin-email"
               type="email"
-              autoComplete="email"
+              autoComplete="off"
+              placeholder="Enter administrator email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
-              className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0891b2]"
+              className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0891b2]"
             />
           </div>
 

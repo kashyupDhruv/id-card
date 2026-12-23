@@ -19,7 +19,7 @@ interface AuthStatusResponse {
   source: 'env' | 'db' | 'unclaimed';
   authenticated: boolean;
   admin: AdminUser | null;
-  defaultAdminEmail: string;
+  defaultAdminEmail?: string;
 }
 
 interface AuthContextValue {

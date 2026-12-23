@@ -48,13 +48,6 @@ export function Footer({ onNavigate }: FooterProps) {
               >
                 Student Registration
               </button>
-              <button
-                type="button"
-                onClick={() => onNavigate({ page: 'admin-login' })}
-                className="hover:text-white transition-colors"
-              >
-                Admin Login
-              </button>
             </nav>
             <p className="text-xs text-slate-400">
               © {new Date().getFullYear()} {INSTITUTE.fullName}. All rights reserved.

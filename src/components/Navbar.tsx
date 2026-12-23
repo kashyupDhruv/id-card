@@ -20,16 +20,19 @@ export function Navbar({ route, isAdmin, onNavigate }: NavbarProps) {
   const navItems: { label: string; active: boolean; target: AppRoute }[] = [
     { label: 'Home', active: route.page === 'home', target: { page: 'home' } },
     { label: 'Register', active: route.page === 'register', target: { page: 'register' } },
-    {
-      label: isAdmin ? 'Dashboard' : 'Admin',
-      active:
-        route.page === 'admin-login' ||
-        route.page === 'admin-dashboard' ||
-        route.page === 'admin-students' ||
-        route.page === 'admin-student-detail' ||
-        route.page === 'admin-cards',
-      target: isAdmin ? { page: 'admin-dashboard' } : { page: 'admin-login' },
-    },
+    ...(isAdmin
+      ? [
+          {
+            label: 'Dashboard',
+            active:
+              route.page === 'admin-dashboard' ||
+              route.page === 'admin-students' ||
+              route.page === 'admin-student-detail' ||
+              route.page === 'admin-cards',
+            target: { page: 'admin-dashboard' as const },
+          },
+        ]
+      : []),
   ];
 
   return (

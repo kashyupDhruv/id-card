@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { EditStudentModal } from '../components/EditStudentModal';
 import { COURSES } from '../constants/institute';
-import { parseFriendlyError } from '../lib/firebase';
+import { parseFriendlyError } from '../lib/api';
 import { deleteStudentRecord, toggleStudentStatus } from '../services/studentService';
 import type { AppRoute, StudentRecord } from '../types/student';
 import { exportStudentsToXlsx } from '../utils/excelExport';

@@ -13,9 +13,8 @@ import {
 } from 'lucide-react';
 import { EditStudentModal } from '../components/EditStudentModal';
 import { StudentIdCard } from '../components/StudentIdCard';
-import { parseFriendlyError } from '../lib/firebase';
+import { parseFriendlyError } from '../lib/api';
 import {
-  attachIdCardUrl,
   deleteStudentRecord,
   toggleStudentStatus,
   uploadIdCardPng,
@@ -57,9 +56,8 @@ export function AdminStudentDetailPage({
       const dataUrl = await captureIdCardPngDataUrl(cardRef.current);
       const blob = dataUrlToBlob(dataUrl);
       const url = await uploadIdCardPng(student.id, student.rollNumber, blob);
-      await attachIdCardUrl(student.id, url);
       onStudentUpdated({ ...student, idCardURL: url, updatedAt: new Date() });
-      setMessage('ID card regenerated and saved to cloud storage.');
+      setMessage('ID card regenerated and saved to database.');
     } catch (e) {
       setError(parseFriendlyError(e));
     } finally {

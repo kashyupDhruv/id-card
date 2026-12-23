@@ -1,7 +1,7 @@
 import { COURSES, ID_CARD_SPEC, type CourseName } from '../constants/institute';
 import type { CourseStat, StudentRecord } from '../types/student';
 
-// Synced verbatim with firebase-blueprint.json
+// Synced verbatim with server-side PostgreSQL validation rules
 export const FIELD_LIMITS = {
   fullNameMin: 2,
   fullNameMax: 100,

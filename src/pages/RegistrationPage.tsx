@@ -3,7 +3,7 @@ import { AlertCircle, Loader2, Upload, X } from 'lucide-react';
 import { SearchableCourseSelect } from '../components/SearchableCourseSelect';
 import { StudentIdCard } from '../components/StudentIdCard';
 import { ID_CARD_SPEC, INSTITUTE, type CourseName } from '../constants/institute';
-import { parseFriendlyError } from '../lib/firebase';
+import { parseFriendlyError } from '../lib/api';
 import { registerStudent } from '../services/studentService';
 import type { StudentRecord } from '../types/student';
 import {

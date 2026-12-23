@@ -11,26 +11,13 @@ export interface StudentRecord {
   rollNumber: string;
   status: StudentStatus;
   idCardURL: string;
-  qrVerificationToken: string;
   createdAt: Date | null;
   updatedAt: Date | null;
 }
 
-export interface PublicVerificationRecord {
-  token: string;
-  fullName: string;
-  rollNumber: string;
-  course: CourseName;
-  instituteName: string;
-  status: StudentStatus;
-  updatedAt: Date | null;
-}
-
-export interface AdminProfile {
-  uid: string;
-  name: string;
+export interface AdminUser {
   email: string;
-  role: 'admin' | 'super_admin';
+  role: 'admin';
 }
 
 export interface StudentRegistrationInput {

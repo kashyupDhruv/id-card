@@ -9,8 +9,8 @@ import {
 } from 'lucide-react';
 import { StudentIdCard } from '../components/StudentIdCard';
 import { ID_CARD_SPEC } from '../constants/institute';
-import { parseFriendlyError } from '../lib/firebase';
-import { attachIdCardUrl, uploadIdCardPng } from '../services/studentService';
+import { parseFriendlyError } from '../lib/api';
+import { uploadIdCardPng } from '../services/studentService';
 import type { AppRoute, StudentRecord } from '../types/student';
 import {
   captureIdCardPngDataUrl,
@@ -39,7 +39,7 @@ export function RegistrationSuccessPage({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<'png' | 'pdf' | null>(null);
 
-  // Automatically generate PNG and save it to Firebase Storage + Firestore once ready
+  // Automatically generate PNG and save it to Neon PostgreSQL once ready
   useEffect(() => {
     if (student.idCardURL || uploadedOnceRef.current || !cardRef.current) {
       return;
@@ -58,7 +58,6 @@ export function RegistrationSuccessPage({
         const dataUrl = await captureIdCardPngDataUrl(cardRef.current);
         const pngBlob = dataUrlToBlob(dataUrl);
         const storageUrl = await uploadIdCardPng(student.id, student.rollNumber, pngBlob);
-        await attachIdCardUrl(student.id, storageUrl);
         if (!cancelled) {
           setUploadState('saved');
           onUpdateStudent({ ...student, idCardURL: storageUrl });
@@ -211,17 +210,17 @@ export function RegistrationSuccessPage({
             {uploadState === 'saving' && (
               <span className="inline-flex items-center gap-2 text-slate-600">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0891b2]" aria-hidden="true" />
-                Archiving generated PNG to Firebase Storage...
+                Archiving generated PNG to database...
               </span>
             )}
             {uploadState === 'saved' && (
               <span className="text-emerald-700 font-medium">
-                Generated ID card PNG saved to cloud storage.
+                Generated ID card PNG saved to Neon PostgreSQL storage.
               </span>
             )}
             {uploadState === 'error' && uploadError && (
               <span className="text-amber-700">
-                Cloud archive note: {uploadError} You can still download PNG/PDF or print directly from this screen.
+                Archive note: {uploadError} You can still download PNG/PDF or print directly from this screen.
               </span>
             )}
           </div>

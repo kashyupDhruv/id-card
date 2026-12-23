@@ -7,89 +7,112 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  type User,
-} from 'firebase/auth';
-import { auth, googleProvider } from '../lib/firebase';
-import { checkIsAdminUser } from '../services/studentService';
+  apiRequest,
+  clearAdminSessionToken,
+  parseFriendlyError,
+  setAdminSessionToken,
+} from '../lib/api';
+import type { AdminUser } from '../types/student';
+
+interface AuthStatusResponse {
+  configured: boolean;
+  source: 'env' | 'db' | 'unclaimed';
+  authenticated: boolean;
+  admin: AdminUser | null;
+  defaultAdminEmail: string;
+}
 
 interface AuthContextValue {
-  user: User | null;
+  user: AdminUser | null;
   authReady: boolean;
   isAdmin: boolean;
   adminChecking: boolean;
+  authConfigured: boolean;
+  authSource: 'env' | 'db' | 'unclaimed';
+  defaultAdminEmail: string;
   authError: string | null;
-  signInWithGoogle: () => Promise<boolean>;
+  signInAdmin: (email: string, password: string) => Promise<boolean>;
+  setupFirstAdmin: (email: string, password: string) => Promise<boolean>;
   signOutAdmin: () => Promise<void>;
+  refreshAuthStatus: () => Promise<void>;
   clearAuthError: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<AdminUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(false);
   const [adminChecking, setAdminChecking] = useState(false);
+  const [authConfigured, setAuthConfigured] = useState(true);
+  const [authSource, setAuthSource] = useState<'env' | 'db' | 'unclaimed'>('env');
+  const [defaultAdminEmail, setDefaultAdminEmail] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
-      setUser(nextUser);
-      if (nextUser) {
-        setAdminChecking(true);
-        const allowed = await checkIsAdminUser(
-          nextUser.uid,
-          nextUser.email,
-          nextUser.emailVerified,
-        );
-        setIsAdmin(allowed);
-        setAdminChecking(false);
-      } else {
-        setIsAdmin(false);
-        setAdminChecking(false);
-      }
+  const refreshAuthStatus = useCallback(async () => {
+    setAdminChecking(true);
+    try {
+      const status = await apiRequest<AuthStatusResponse>('/api/auth/status');
+      setAuthConfigured(status.configured);
+      setAuthSource(status.source);
+      setDefaultAdminEmail(status.defaultAdminEmail || '');
+      setUser(status.authenticated ? status.admin : null);
+    } catch (error) {
+      console.error('Auth status check failed:', error);
+      setUser(null);
+    } finally {
+      setAdminChecking(false);
       setAuthReady(true);
-    });
-    return unsubscribe;
+    }
   }, []);
 
-  const signInWithGoogle = useCallback(async (): Promise<boolean> => {
+  useEffect(() => {
+    void refreshAuthStatus();
+  }, [refreshAuthStatus]);
+
+  const signInAdmin = useCallback(async (email: string, password: string): Promise<boolean> => {
     setAuthError(null);
+    setAdminChecking(true);
     try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      const allowed = await checkIsAdminUser(
-        cred.user.uid,
-        cred.user.email,
-        cred.user.emailVerified,
-      );
-      setIsAdmin(allowed);
-      if (!allowed) {
-        setAuthError(
-          'This Google account is not authorized as a BFCTC administrator. Please sign in with the authorized admin email.',
-        );
-        return false;
-      }
+      const res = await apiRequest<{ token: string; admin: AdminUser }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      });
+      setAdminSessionToken(res.token);
+      setUser(res.admin);
       return true;
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Unable to complete sign-in.';
-      if (message.includes('popup-closed-by-user')) {
-        setAuthError('Sign-in window was closed before completion.');
-      } else if (message.includes('popup-blocked')) {
-        setAuthError('Pop-up was blocked by your browser. Please allow pop-ups and try again.');
-      } else {
-        setAuthError(message);
-      }
+      setAuthError(parseFriendlyError(error));
       return false;
+    } finally {
+      setAdminChecking(false);
+    }
+  }, []);
+
+  const setupFirstAdmin = useCallback(async (email: string, password: string): Promise<boolean> => {
+    setAuthError(null);
+    setAdminChecking(true);
+    try {
+      const res = await apiRequest<{ token: string; admin: AdminUser }>('/api/auth/setup', {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      });
+      setAdminSessionToken(res.token);
+      setUser(res.admin);
+      setAuthConfigured(true);
+      setAuthSource('db');
+      return true;
+    } catch (error) {
+      setAuthError(parseFriendlyError(error));
+      return false;
+    } finally {
+      setAdminChecking(false);
     }
   }, []);
 
   const signOutAdmin = useCallback(async () => {
-    await signOut(auth);
-    setIsAdmin(false);
+    clearAdminSessionToken();
+    setUser(null);
     setAuthError(null);
   }, []);
 
@@ -100,11 +123,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         user,
         authReady,
-        isAdmin,
+        isAdmin: Boolean(user),
         adminChecking,
+        authConfigured,
+        authSource,
+        defaultAdminEmail,
         authError,
-        signInWithGoogle,
+        signInAdmin,
+        setupFirstAdmin,
         signOutAdmin,
+        refreshAuthStatus,
         clearAuthError,
       }}
     >

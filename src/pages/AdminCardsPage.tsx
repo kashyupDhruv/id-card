@@ -10,8 +10,8 @@ import {
 } from 'lucide-react';
 import { StudentIdCard } from '../components/StudentIdCard';
 import { ID_CARD_SPEC } from '../constants/institute';
-import { parseFriendlyError } from '../lib/firebase';
-import { attachIdCardUrl, uploadIdCardPng } from '../services/studentService';
+import { parseFriendlyError } from '../lib/api';
+import { uploadIdCardPng } from '../services/studentService';
 import type { AppRoute, StudentRecord } from '../types/student';
 import {
   captureIdCardPngDataUrl,
@@ -73,9 +73,8 @@ function CardGalleryItem({
     try {
       const dataUrl = await captureIdCardPngDataUrl(hiddenExportRef.current);
       const url = await uploadIdCardPng(student.id, student.rollNumber, dataUrlToBlob(dataUrl));
-      await attachIdCardUrl(student.id, url);
       onStudentUpdated({ ...student, idCardURL: url, updatedAt: new Date() });
-      setNotice('Saved to storage.');
+      setNotice('Saved to database.');
     } catch (e) {
       setNotice(parseFriendlyError(e));
     } finally {

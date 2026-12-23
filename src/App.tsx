@@ -5,7 +5,7 @@ import { Footer } from './components/Footer';
 import { Navbar } from './components/Navbar';
 import type { CourseName } from './constants/institute';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { parseFriendlyError } from './lib/firebase';
+import { parseFriendlyError } from './lib/api';
 import { AdminCardsPage } from './pages/AdminCardsPage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { AdminLoginPage } from './pages/AdminLoginPage';

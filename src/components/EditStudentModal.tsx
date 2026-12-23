@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, Loader2, Upload, X } from 'lucide-react';
 import { SearchableCourseSelect } from './SearchableCourseSelect';
-import { parseFriendlyError } from '../lib/firebase';
+import { parseFriendlyError } from '../lib/api';
 import { updateStudent } from '../services/studentService';
 import type { StudentRecord, StudentStatus } from '../types/student';
 import {

@@ -9,6 +9,7 @@ import {
   sanitizeRollNumber,
   validateContactNumber,
   validateCourse,
+  validateFatherName,
   validatePhotoFile,
   validateRollNumber,
   validateStudentName,
@@ -55,6 +56,12 @@ test('validateStudentName rejects empty or too-short names', () => {
   assert.ok(validateStudentName('A'));
   assert.equal(validateStudentName('Rohan Sharma'), null);
   assert.equal(validateStudentName('  Priya   Verma  '), null);
+});
+
+test('validateFatherName rejects empty or too-short names', () => {
+  assert.ok(validateFatherName(''));
+  assert.ok(validateFatherName('R'));
+  assert.equal(validateFatherName('Rajesh Kumar'), null);
 });
 
 test('validateContactNumber enforces valid phone numbers', () => {
@@ -105,6 +112,7 @@ test('computeDashboardStats and filterAndSortStudents compute accurately', () =>
     {
       id: 's1',
       fullName: 'Aarav Kumar',
+      fatherName: 'Rajesh Kumar',
       photographURL: 'https://example.com/1.jpg',
       course: 'Web Development',
       contactNumber: '9876543210',
@@ -117,6 +125,7 @@ test('computeDashboardStats and filterAndSortStudents compute accurately', () =>
     {
       id: 's2',
       fullName: 'Neha Singh',
+      fatherName: 'Vikram Singh',
       photographURL: 'https://example.com/2.jpg',
       course: 'Cyber Security',
       contactNumber: '9876543211',

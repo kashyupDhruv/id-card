@@ -5,6 +5,7 @@ export type StudentStatus = 'active' | 'disabled';
 export interface StudentRecord {
   id: string;
   fullName: string;
+  fatherName: string;
   photographURL: string;
   course: CourseName;
   contactNumber: string;
@@ -22,6 +23,7 @@ export interface AdminUser {
 
 export interface StudentRegistrationInput {
   fullName: string;
+  fatherName: string;
   course: string;
   contactNumber: string;
   rollNumber: string;
@@ -30,6 +32,7 @@ export interface StudentRegistrationInput {
 
 export interface StudentUpdateInput {
   fullName: string;
+  fatherName?: string;
   course: string;
   contactNumber: string;
   rollNumber?: string;

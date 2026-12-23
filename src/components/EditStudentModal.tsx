@@ -10,6 +10,7 @@ import {
   sanitizeRollNumber,
   validateContactNumber,
   validateCourse,
+  validateFatherName,
   validatePhotoFile,
   validateRollNumber,
   validateStudentName,
@@ -25,6 +26,7 @@ export function EditStudentModal({ student, onClose, onSaved }: EditStudentModal
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [fullName, setFullName] = useState(student.fullName);
+  const [fatherName, setFatherName] = useState(student.fatherName || '');
   const [rollNumber, setRollNumber] = useState(student.rollNumber);
   const [course, setCourse] = useState<string>(student.course);
   const [contactNumber, setContactNumber] = useState(student.contactNumber);
@@ -65,6 +67,7 @@ export function EditStudentModal({ student, onClose, onSaved }: EditStudentModal
 
     const err =
       validateStudentName(fullName) ||
+      validateFatherName(fatherName) ||
       validateRollNumber(rollNumber) ||
       validateCourse(course) ||
       validateContactNumber(contactNumber);
@@ -77,6 +80,7 @@ export function EditStudentModal({ student, onClose, onSaved }: EditStudentModal
     try {
       const updated = await updateStudent(student, {
         fullName: sanitizeFullName(fullName),
+        fatherName: sanitizeFullName(fatherName),
         rollNumber: sanitizeRollNumber(rollNumber),
         course,
         contactNumber: sanitizeContactNumber(contactNumber),
@@ -146,6 +150,24 @@ export function EditStudentModal({ student, onClose, onSaved }: EditStudentModal
               maxLength={100}
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
+              className="mt-1.5 block min-h-[42px] w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0891b2]"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="edit-father-name"
+              className="block text-sm font-semibold text-[#0b1f4d]"
+            >
+              Father&apos;s Name
+            </label>
+            <input
+              id="edit-father-name"
+              type="text"
+              required
+              maxLength={100}
+              value={fatherName}
+              onChange={(e) => setFatherName(e.target.value)}
               className="mt-1.5 block min-h-[42px] w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0891b2]"
             />
           </div>

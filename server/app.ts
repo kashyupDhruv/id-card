@@ -50,7 +50,7 @@ const APPROVED_COURSES = new Set<string>([
 
 const ALLOWED_MIME_TYPES = new Set<string>(['image/jpeg', 'image/png', 'image/webp']);
 
-const INSTITUTE_ADMIN_EMAIL = 'kashyupkanha21@gmail.com';
+const INSTITUTE_ADMIN_EMAIL = 'devilkashyup@gmail.com';
 
 let schemaPromise: Promise<void> | null = null;
 
@@ -79,6 +79,7 @@ export function ensureSchema(): Promise<void> {
           CREATE TABLE IF NOT EXISTS students (
             id TEXT PRIMARY KEY,
             full_name TEXT NOT NULL,
+            father_name TEXT NOT NULL DEFAULT '',
             photograph_url TEXT NOT NULL,
             course TEXT NOT NULL,
             contact_number TEXT NOT NULL,
@@ -89,6 +90,9 @@ export function ensureSchema(): Promise<void> {
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
           );
+
+          ALTER TABLE students
+            ADD COLUMN IF NOT EXISTS father_name TEXT NOT NULL DEFAULT '';
 
           CREATE TABLE IF NOT EXISTS admin_credentials (
             id TEXT PRIMARY KEY,
@@ -224,6 +228,13 @@ function validateName(fullName: string): string | null {
   return null;
 }
 
+function validateFatherName(fatherName: string): string | null {
+  if (!fatherName) return "Father's name is required.";
+  if (fatherName.length < 2) return "Father's name must be at least 2 characters.";
+  if (fatherName.length > 100) return "Father's name must not exceed 100 characters.";
+  return null;
+}
+
 function validateCourse(course: unknown): string | null {
   if (typeof course !== 'string' || !APPROVED_COURSES.has(course)) {
     return 'Please select a valid course from the approved institute list.';
@@ -331,6 +342,7 @@ function isSafeId(id: string): boolean {
 interface StudentRow {
   id: string;
   full_name: string;
+  father_name: string;
   photograph_url: string;
   course: string;
   contact_number: string;
@@ -345,6 +357,7 @@ function mapStudentRow(row: StudentRow) {
   return {
     id: row.id,
     fullName: row.full_name,
+    fatherName: row.father_name || '',
     photographURL: row.photograph_url,
     course: row.course,
     contactNumber: row.contact_number,
@@ -360,11 +373,6 @@ function extractMediaId(url: string): string | null {
   if (!url || !url.startsWith('/api/media/')) return null;
   const id = url.slice('/api/media/'.length).split('?')[0];
   return isSafeId(id) ? id : null;
-}
-
-async function hasStoredAdmin(): Promise<boolean> {
-  const result = await pool.query('SELECT COUNT(*)::int AS count FROM admin_credentials');
-  return Number(result.rows[0]?.count ?? 0) > 0;
 }
 
 function requireDatabaseConfigured(_req: Request, res: Response, next: NextFunction): void {
@@ -452,15 +460,19 @@ export function createApiApp(): Express {
   app.get('/api/auth/status', async (req, res) => {
     try {
       const envPasscode = Boolean(process.env.ADMIN_PASSCODE?.trim());
-      const dbClaimed = await hasStoredAdmin();
-      const configured = envPasscode || dbClaimed;
+      const dbResult = await pool.query(
+        'SELECT email FROM admin_credentials ORDER BY created_at ASC LIMIT 1',
+      );
+      const dbClaimed = (dbResult.rowCount ?? 0) > 0;
+      const storedEmail = dbClaimed ? String(dbResult.rows[0].email) : INSTITUTE_ADMIN_EMAIL;
+      const configured = dbClaimed || envPasscode;
       const admin = getAuthenticatedAdmin(req);
       res.json({
         configured,
-        source: envPasscode ? 'env' : dbClaimed ? 'db' : 'unclaimed',
+        source: dbClaimed ? 'db' : envPasscode ? 'env' : 'unclaimed',
         authenticated: Boolean(admin),
         admin: admin ? { email: admin.email, role: admin.role } : null,
-        defaultAdminEmail: INSTITUTE_ADMIN_EMAIL,
+        defaultAdminEmail: storedEmail,
       });
     } catch (error) {
       console.error('Auth status error:', error);
@@ -528,20 +540,8 @@ export function createApiApp(): Express {
     const emailInput = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
-    if (!password) {
-      res.status(400).json({ error: 'Password is required.' });
-      return;
-    }
-
-    const envPasscode = process.env.ADMIN_PASSCODE?.trim();
-    if (envPasscode) {
-      if (!safeEqualText(password, envPasscode)) {
-        res.status(401).json({ error: 'Invalid administrator credentials.' });
-        return;
-      }
-      const adminEmail = emailInput || INSTITUTE_ADMIN_EMAIL;
-      const token = signSessionToken(adminEmail);
-      res.json({ token, admin: { email: adminEmail, role: 'admin' } });
+    if (!emailInput || !password) {
+      res.status(400).json({ error: 'Email and password are required.' });
       return;
     }
 
@@ -549,23 +549,38 @@ export function createApiApp(): Express {
       const result = await pool.query(
         'SELECT email, password_hash FROM admin_credentials ORDER BY created_at ASC LIMIT 1',
       );
-      if (result.rowCount === 0) {
-        res.status(403).json({
-          error: 'No administrator password has been configured yet. Complete first-run setup.',
-        });
+      if (result.rowCount && result.rowCount > 0) {
+        const stored = result.rows[0] as { email: string; password_hash: string };
+        if (emailInput !== stored.email.toLowerCase()) {
+          res.status(401).json({ error: 'Invalid administrator credentials.' });
+          return;
+        }
+        if (!verifyPassword(password, stored.password_hash)) {
+          res.status(401).json({ error: 'Invalid administrator credentials.' });
+          return;
+        }
+        const token = signSessionToken(stored.email);
+        res.json({ token, admin: { email: stored.email, role: 'admin' } });
         return;
       }
-      const stored = result.rows[0] as { email: string; password_hash: string };
-      if (emailInput && emailInput !== stored.email.toLowerCase()) {
-        res.status(401).json({ error: 'Invalid administrator credentials.' });
+
+      const envPasscode = process.env.ADMIN_PASSCODE?.trim();
+      if (envPasscode) {
+        if (
+          emailInput !== INSTITUTE_ADMIN_EMAIL.toLowerCase() ||
+          !safeEqualText(password, envPasscode)
+        ) {
+          res.status(401).json({ error: 'Invalid administrator credentials.' });
+          return;
+        }
+        const token = signSessionToken(INSTITUTE_ADMIN_EMAIL);
+        res.json({ token, admin: { email: INSTITUTE_ADMIN_EMAIL, role: 'admin' } });
         return;
       }
-      if (!verifyPassword(password, stored.password_hash)) {
-        res.status(401).json({ error: 'Invalid administrator credentials.' });
-        return;
-      }
-      const token = signSessionToken(stored.email);
-      res.json({ token, admin: { email: stored.email, role: 'admin' } });
+
+      res.status(403).json({
+        error: 'No administrator password has been configured yet. Complete first-run setup.',
+      });
     } catch (error) {
       console.error('Admin login error:', error);
       res.status(500).json({ error: 'Sign-in failed. Please try again.' });
@@ -576,6 +591,7 @@ export function createApiApp(): Express {
 
   app.post('/api/students', async (req, res) => {
     const fullName = sanitizeFullName(req.body?.fullName);
+    const fatherName = sanitizeFullName(req.body?.fatherName);
     const course = req.body?.course;
     const contactNumber = sanitizeContactNumber(req.body?.contactNumber);
     const rollNumber = sanitizeRollNumber(req.body?.rollNumber);
@@ -583,6 +599,11 @@ export function createApiApp(): Express {
     const nameErr = validateName(fullName);
     if (nameErr) {
       res.status(400).json({ error: nameErr });
+      return;
+    }
+    const fatherErr = validateFatherName(fatherName);
+    if (fatherErr) {
+      res.status(400).json({ error: fatherErr });
       return;
     }
     const courseErr = validateCourse(course);
@@ -636,10 +657,10 @@ export function createApiApp(): Express {
 
       const inserted = await client.query(
         `INSERT INTO students (
-           id, full_name, photograph_url, course, contact_number, roll_number, status, id_card_url, card_upload_token_hash
-         ) VALUES ($1, $2, $3, $4, $5, $6, 'active', '', $7)
-         RETURNING id, full_name, photograph_url, course, contact_number, roll_number, status, id_card_url, created_at, updated_at`,
-        [studentId, fullName, photographURL, course, contactNumber, rollNumber, cardUploadTokenHash],
+           id, full_name, father_name, photograph_url, course, contact_number, roll_number, status, id_card_url, card_upload_token_hash
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', '', $8)
+         RETURNING id, full_name, father_name, photograph_url, course, contact_number, roll_number, status, id_card_url, created_at, updated_at`,
+        [studentId, fullName, fatherName, photographURL, course, contactNumber, rollNumber, cardUploadTokenHash],
       );
 
       await client.query('COMMIT');
@@ -746,7 +767,7 @@ export function createApiApp(): Express {
   app.get('/api/admin/students', requireAdmin, async (_req, res) => {
     try {
       const result = await pool.query(
-        `SELECT id, full_name, photograph_url, course, contact_number, roll_number, status, id_card_url, created_at, updated_at
+        `SELECT id, full_name, father_name, photograph_url, course, contact_number, roll_number, status, id_card_url, created_at, updated_at
          FROM students
          ORDER BY created_at DESC
          LIMIT 500`,
@@ -768,7 +789,7 @@ export function createApiApp(): Express {
     }
     try {
       const result = await pool.query(
-        `SELECT id, full_name, photograph_url, course, contact_number, roll_number, status, id_card_url, created_at, updated_at
+        `SELECT id, full_name, father_name, photograph_url, course, contact_number, roll_number, status, id_card_url, created_at, updated_at
          FROM students
          WHERE id = $1`,
         [id],
@@ -792,6 +813,8 @@ export function createApiApp(): Express {
     }
 
     const fullName = sanitizeFullName(req.body?.fullName);
+    const hasFatherInput = req.body?.fatherName !== undefined;
+    const nextFatherInput = hasFatherInput ? sanitizeFullName(req.body?.fatherName) : '';
     const course = req.body?.course;
     const contactNumber = sanitizeContactNumber(req.body?.contactNumber);
     const status = req.body?.status === 'disabled' ? 'disabled' : 'active';
@@ -802,6 +825,13 @@ export function createApiApp(): Express {
     if (nameErr) {
       res.status(400).json({ error: nameErr });
       return;
+    }
+    if (hasFatherInput) {
+      const fatherErr = validateFatherName(nextFatherInput);
+      if (fatherErr) {
+        res.status(400).json({ error: fatherErr });
+        return;
+      }
     }
     const courseErr = validateCourse(course);
     if (courseErr) {
@@ -835,7 +865,7 @@ export function createApiApp(): Express {
     try {
       await client.query('BEGIN');
       const existingRes = await client.query(
-        'SELECT photograph_url, roll_number FROM students WHERE id = $1 FOR UPDATE',
+        'SELECT photograph_url, roll_number, father_name FROM students WHERE id = $1 FOR UPDATE',
         [id],
       );
       if (existingRes.rowCount === 0) {
@@ -843,6 +873,10 @@ export function createApiApp(): Express {
         res.status(404).json({ error: 'Student record not found.' });
         return;
       }
+
+      const fatherNameToSave = hasFatherInput
+        ? nextFatherInput
+        : String(existingRes.rows[0].father_name || '');
 
       const rollNumberToSave = hasRollInput
         ? nextRollInput
@@ -876,10 +910,10 @@ export function createApiApp(): Express {
 
       const updated = await client.query(
         `UPDATE students
-         SET full_name = $1, course = $2, contact_number = $3, roll_number = $4, photograph_url = $5, status = $6, updated_at = NOW()
-         WHERE id = $7
-         RETURNING id, full_name, photograph_url, course, contact_number, roll_number, status, id_card_url, created_at, updated_at`,
-        [fullName, course, contactNumber, rollNumberToSave, nextPhotoUrl, status, id],
+         SET full_name = $1, father_name = $2, course = $3, contact_number = $4, roll_number = $5, photograph_url = $6, status = $7, updated_at = NOW()
+         WHERE id = $8
+         RETURNING id, full_name, father_name, photograph_url, course, contact_number, roll_number, status, id_card_url, created_at, updated_at`,
+        [fullName, fatherNameToSave, course, contactNumber, rollNumberToSave, nextPhotoUrl, status, id],
       );
 
       if (oldPhotoId) {
@@ -915,7 +949,7 @@ export function createApiApp(): Express {
         `UPDATE students
          SET status = $1, updated_at = NOW()
          WHERE id = $2
-         RETURNING id, full_name, photograph_url, course, contact_number, roll_number, status, id_card_url, created_at, updated_at`,
+         RETURNING id, full_name, father_name, photograph_url, course, contact_number, roll_number, status, id_card_url, created_at, updated_at`,
         [status, id],
       );
       if (updated.rowCount === 0) {

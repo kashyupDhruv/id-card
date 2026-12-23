@@ -179,6 +179,7 @@ function PortalApp() {
       return (
         <RegistrationSuccessPage
           student={target}
+          isAdmin={isAdmin}
           onNavigate={navigate}
           onUpdateStudent={handleStudentUpdated}
         />
@@ -186,6 +187,18 @@ function PortalApp() {
     }
 
     if (route.page === 'preview') {
+      if (!authReady || adminChecking) {
+        return (
+          <div className="flex flex-1 items-center justify-center py-24 text-sm text-slate-500">
+            Verifying administrator session...
+          </div>
+        );
+      }
+      if (!user || !isAdmin) {
+        return (
+          <AdminLoginPage onSignedIn={() => navigate({ page: 'admin-cards' })} />
+        );
+      }
       const fromList = route.studentId
         ? students.find((s) => s.id === route.studentId)
         : undefined;
@@ -197,14 +210,14 @@ function PortalApp() {
               No ID Card Selected
             </h1>
             <p className="mt-2 text-sm text-slate-600">
-              Register as a student or open a card from the admin dashboard to preview it here.
+              Open a student card from the admin dashboard to preview, download, or print it here.
             </p>
             <button
               type="button"
-              onClick={() => navigate({ page: 'register' })}
+              onClick={() => navigate({ page: 'admin-cards' })}
               className="mt-5 rounded-lg bg-[#0b1f4d] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#112d6e]"
             >
-              Go to Registration
+              Go to Admin ID Cards
             </button>
           </div>
         );
@@ -212,9 +225,7 @@ function PortalApp() {
       return (
         <IdCardPreviewPage
           student={target}
-          onBack={() =>
-            isAdmin ? navigate({ page: 'admin-cards' }) : navigate({ page: 'success' })
-          }
+          onBack={() => navigate({ page: 'admin-cards' })}
         />
       );
     }

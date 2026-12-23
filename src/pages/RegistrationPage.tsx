@@ -12,6 +12,7 @@ import {
   sanitizeRollNumber,
   validateContactNumber,
   validateCourse,
+  validateFatherName,
   validatePhotoFile,
   validateRollNumber,
   validateStudentName,
@@ -26,6 +27,7 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [fullName, setFullName] = useState('');
+  const [fatherName, setFatherName] = useState('');
   const [course, setCourse] = useState<string>(initialCourse);
   const [contactNumber, setContactNumber] = useState('');
   const [rollNumber, setRollNumber] = useState('');
@@ -34,6 +36,7 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
 
   const [errors, setErrors] = useState<{
     fullName?: string | null;
+    fatherName?: string | null;
     course?: string | null;
     contactNumber?: string | null;
     rollNumber?: string | null;
@@ -85,6 +88,7 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
 
     const nextErrors = {
       fullName: validateStudentName(fullName),
+      fatherName: validateFatherName(fatherName),
       photoFile: validatePhotoFile(photoFile),
       course: validateCourse(course),
       contactNumber: validateContactNumber(contactNumber),
@@ -94,6 +98,7 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
 
     if (
       nextErrors.fullName ||
+      nextErrors.fatherName ||
       nextErrors.photoFile ||
       nextErrors.course ||
       nextErrors.contactNumber ||
@@ -106,6 +111,7 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
     try {
       const created = await registerStudent({
         fullName: sanitizeFullName(fullName),
+        fatherName: sanitizeFullName(fatherName),
         course,
         contactNumber: sanitizeContactNumber(contactNumber),
         rollNumber: sanitizeRollNumber(rollNumber),
@@ -119,8 +125,6 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
     }
   }
 
-  const currentYear = new Date().getFullYear();
-
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
       <div className="max-w-2xl">
@@ -128,13 +132,13 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
           Student Registration
         </h1>
         <p className="mt-2 text-sm text-slate-600">
-          Complete the five required fields below. Enter your Roll No. manually and your
-          single-sided CR80 identity card will be generated immediately upon submission.
+          Complete the six required fields below to register yourself. Your official Student
+          ID card will be downloaded and issued by the institute administrator.
         </p>
       </div>
 
       <div className="mt-8 grid items-start gap-8 lg:grid-cols-[1.15fr_0.85fr]">
-        {/* Strictly ONLY the 5 required fields */}
+        {/* Strictly ONLY the 6 required fields */}
         <form
           onSubmit={handleSubmit}
           noValidate
@@ -181,13 +185,43 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
             )}
           </div>
 
-          {/* Field 2: Student Photograph */}
+          {/* Field 2: Father's Name */}
+          <div>
+            <label
+              htmlFor="student-father-name"
+              className="block text-sm font-semibold text-[#0b1f4d]"
+            >
+              2. Father&apos;s Name <span className="text-red-600">*</span>
+            </label>
+            <input
+              id="student-father-name"
+              name="fatherName"
+              type="text"
+              required
+              maxLength={100}
+              value={fatherName}
+              onChange={(e) => {
+                setFatherName(e.target.value);
+                if (errors.fatherName) setErrors((prev) => ({ ...prev, fatherName: null }));
+              }}
+              placeholder="Enter father's name"
+              aria-invalid={Boolean(errors.fatherName)}
+              className={`mt-2 block min-h-[44px] w-full rounded-lg border px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0891b2] ${
+                errors.fatherName ? 'border-red-400' : 'border-slate-300 hover:border-slate-400'
+              }`}
+            />
+            {errors.fatherName && (
+              <p className="mt-1.5 text-xs font-medium text-red-600">{errors.fatherName}</p>
+            )}
+          </div>
+
+          {/* Field 3: Student Photograph */}
           <div>
             <label
               htmlFor="student-photograph"
               className="block text-sm font-semibold text-[#0b1f4d]"
             >
-              2. Student Photograph <span className="text-red-600">*</span>
+              3. Student Photograph <span className="text-red-600">*</span>
             </label>
             <div className="mt-2 flex flex-row items-center gap-4">
               <div className="relative h-28 w-24 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
@@ -251,13 +285,13 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
             )}
           </div>
 
-          {/* Field 3: Course Selection */}
+          {/* Field 4: Course Selection */}
           <div>
             <label
               htmlFor="student-course"
               className="block text-sm font-semibold text-[#0b1f4d]"
             >
-              3. Course Selection <span className="text-red-600">*</span>
+              4. Course Selection <span className="text-red-600">*</span>
             </label>
             <div className="mt-2">
               <SearchableCourseSelect
@@ -275,13 +309,13 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
             )}
           </div>
 
-          {/* Field 4: Student Contact Number */}
+          {/* Field 5: Student Contact Number */}
           <div>
             <label
               htmlFor="student-contact"
               className="block text-sm font-semibold text-[#0b1f4d]"
             >
-              4. Student Contact Number <span className="text-red-600">*</span>
+              5. Student Contact Number <span className="text-red-600">*</span>
             </label>
             <input
               id="student-contact"
@@ -308,13 +342,13 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
             )}
           </div>
 
-          {/* Field 5: Student Roll No. */}
+          {/* Field 6: Student Roll No. */}
           <div>
             <label
               htmlFor="student-roll-number"
               className="block text-sm font-semibold text-[#0b1f4d]"
             >
-              5. Roll No. <span className="text-red-600">*</span>
+              6. Roll No. <span className="text-red-600">*</span>
             </label>
             <input
               id="student-roll-number"
@@ -354,10 +388,10 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
               {submitting ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  Submitting &amp; Generating ID Card...
+                  Submitting Registration...
                 </>
               ) : (
-                'Register & Generate ID Card'
+                'Submit Registration'
               )}
             </button>
           </div>
@@ -378,11 +412,12 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
             <div className="overflow-hidden rounded-[8px] shadow-lg">
               <StudentIdCard
                 student={{
-                  fullName: fullName.trim() || 'Aryan Sharma',
+                  fullName: fullName.trim() || 'XXXX',
+                  fatherName: fatherName.trim() || 'XXXX',
                   photographURL: photoPreviewUrl || INSTITUTE.samplePreviewPhotoPath,
-                  course: (course || 'ADCA — Advanced Diploma in Computer Application') as CourseName,
-                  contactNumber: contactNumber.trim() || '9876543210',
-                  rollNumber: sanitizeRollNumber(rollNumber) || `BFCTC-${currentYear}-0001`,
+                  course: (course || 'XXXX') as CourseName,
+                  contactNumber: contactNumber.trim() || 'XXXXXXXXXX',
+                  rollNumber: sanitizeRollNumber(rollNumber) || 'XXXX',
                 }}
               />
             </div>
@@ -391,6 +426,7 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
           <p className="mt-4 text-center text-xs text-slate-500">
             {photoPreviewUrl ||
             fullName.trim() ||
+            fatherName.trim() ||
             course ||
             contactNumber.trim() ||
             rollNumber.trim()

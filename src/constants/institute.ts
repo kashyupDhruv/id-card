@@ -10,7 +10,7 @@ export const INSTITUTE = {
   logoPath: '/assets/aistudio/801785721_18101259452065191_4563604225218471792_n_ea8b0f8f.jpg',
   samplePreviewPhotoPath: '/src/assets/images/sample_student_portrait_1798012119710.jpg',
   heroImagePath: '/src/assets/images/hero_campus_lab_1798007139836.jpg',
-  adminBootstrapEmail: 'kashyupkanha21@gmail.com',
+  adminBootstrapEmail: 'devilkashyup@gmail.com',
 } as const;
 
 /**
@@ -54,6 +54,7 @@ export const ID_CARD_SPEC = {
  */
 export const APPROVED_ID_CARD_LABELS = [
   'FULL NAME',
+  'FATHER NAME',
   'ROLL NO.',
   'COURSE',
   'CONTACT',

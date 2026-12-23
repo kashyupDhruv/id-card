@@ -12,6 +12,7 @@ import {
   sanitizeRollNumber,
   validateContactNumber,
   validateCourse,
+  validateFatherName,
   validatePhotoFile,
   validateRollNumber,
   validateStudentName,
@@ -20,6 +21,7 @@ import {
 interface ApiStudentPayload {
   id: string;
   fullName: string;
+  fatherName?: string;
   photographURL: string;
   course: string;
   contactNumber: string;
@@ -44,6 +46,7 @@ function mapApiStudent(data: ApiStudentPayload): StudentRecord {
   return {
     id: data.id,
     fullName: data.fullName,
+    fatherName: data.fatherName || '',
     photographURL: data.photographURL,
     course: data.course as CourseName,
     contactNumber: data.contactNumber,
@@ -59,12 +62,16 @@ export async function registerStudent(
   input: StudentRegistrationInput,
 ): Promise<StudentRecord> {
   const fullName = sanitizeFullName(input.fullName);
+  const fatherName = sanitizeFullName(input.fatherName);
   const contactNumber = sanitizeContactNumber(input.contactNumber);
   const rollNumber = sanitizeRollNumber(input.rollNumber);
   const course = input.course;
 
   const nameErr = validateStudentName(fullName);
   if (nameErr) throw new Error(nameErr);
+
+  const fatherErr = validateFatherName(fatherName);
+  if (fatherErr) throw new Error(fatherErr);
 
   const courseErr = validateCourse(course);
   if (courseErr) throw new Error(courseErr);
@@ -88,6 +95,7 @@ export async function registerStudent(
     method: 'POST',
     body: JSON.stringify({
       fullName,
+      fatherName,
       course,
       contactNumber,
       rollNumber,
@@ -157,6 +165,13 @@ export async function updateStudent(
   const phoneErr = validateContactNumber(contactNumber);
   if (phoneErr) throw new Error(phoneErr);
 
+  let fatherName: string | undefined;
+  if (typeof input.fatherName === 'string') {
+    fatherName = sanitizeFullName(input.fatherName);
+    const fatherErr = validateFatherName(fatherName);
+    if (fatherErr) throw new Error(fatherErr);
+  }
+
   let rollNumber: string | undefined;
   if (typeof input.rollNumber === 'string') {
     rollNumber = sanitizeRollNumber(input.rollNumber);
@@ -178,6 +193,7 @@ export async function updateStudent(
       requireAuth: true,
       body: JSON.stringify({
         fullName,
+        fatherName,
         course,
         contactNumber,
         rollNumber,

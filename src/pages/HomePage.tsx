@@ -25,9 +25,9 @@ export function HomePage({ onNavigate, onSelectCourseToRegister }: HomePageProps
                 Student Registration &amp; Official ID Card Portal
               </h1>
               <p className="mt-5 max-w-xl text-base leading-relaxed text-slate-600">
-                Submit your five required enrollment details including your Roll No. to
-                receive a print-ready, single-sided CR80 identity card ready for instant
-                download or printing.
+                Submit your six required enrollment details including Father&apos;s Name and
+                Roll No. to complete student registration. Official single-sided CR80
+                identity cards are downloaded and issued by the institute administrator.
               </p>
 
               <div className="mt-8 flex flex-wrap items-center gap-4">
@@ -102,10 +102,10 @@ export function HomePage({ onNavigate, onSelectCourseToRegister }: HomePageProps
               <FileDown className="mt-0.5 h-5 w-5 shrink-0 text-[#0891b2]" aria-hidden="true" />
               <div>
                 <h2 className="font-display text-sm font-bold text-[#0b1f4d]">
-                  Instant PNG &amp; PDF Export
+                  Admin-Only ID Downloads
                 </h2>
                 <p className="mt-1 text-sm text-slate-600">
-                  Download high-resolution PNG images, single-page CR80 PDFs, or print directly from any device.
+                  Students register online while PNG, single-page CR80 PDF, and print exports stay locked to the administrator panel.
                 </p>
               </div>
             </div>

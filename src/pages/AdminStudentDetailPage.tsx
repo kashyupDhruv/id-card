@@ -201,6 +201,10 @@ export function AdminStudentDetailPage({
 
           <dl className="grid gap-4 border-t border-b border-slate-200 py-4 text-sm sm:grid-cols-2">
             <div>
+              <dt className="text-xs font-medium text-slate-500">Father&apos;s Name</dt>
+              <dd className="mt-0.5 font-medium text-slate-900">{student.fatherName || '—'}</dd>
+            </div>
+            <div>
               <dt className="text-xs font-medium text-slate-500">Course</dt>
               <dd className="mt-0.5 font-medium text-slate-900">{student.course}</dd>
             </div>
@@ -221,9 +225,9 @@ export function AdminStudentDetailPage({
               </dd>
             </div>
             <div>
-              <dt className="text-xs font-medium text-slate-500">Cloud Card Status</dt>
+              <dt className="text-xs font-medium text-slate-500">Stored Card Status</dt>
               <dd className="mt-0.5 text-slate-800">
-                {student.idCardURL ? 'Uploaded to Firebase Storage' : 'Not yet archived'}
+                {student.idCardURL ? 'Saved in Neon PostgreSQL' : 'Not yet archived'}
               </dd>
             </div>
           </dl>
@@ -303,7 +307,7 @@ export function AdminStudentDetailPage({
               Delete Student Record?
             </h2>
             <p className="mt-2 text-sm text-slate-600">
-              Permanently delete <strong>{student.fullName}</strong> and revoke their ID verification token?
+              Permanently delete <strong>{student.fullName}</strong> and remove their stored photograph and ID card?
             </p>
             <div className="mt-5 flex justify-end gap-3">
               <button

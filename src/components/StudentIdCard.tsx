@@ -1,12 +1,12 @@
 import { forwardRef, useEffect, useState } from 'react';
-import { GraduationCap, Hash, Phone, User } from 'lucide-react';
+import { GraduationCap, Phone, User, Users } from 'lucide-react';
 import { ID_CARD_SPEC, INSTITUTE } from '../constants/institute';
 import type { StudentRecord } from '../types/student';
 
 interface StudentIdCardProps {
   student: Pick<
     StudentRecord,
-    'fullName' | 'photographURL' | 'course' | 'contactNumber' | 'rollNumber'
+    'fullName' | 'fatherName' | 'photographURL' | 'course' | 'contactNumber' | 'rollNumber'
   >;
   scale?: number;
   className?: string;
@@ -42,7 +42,7 @@ export const StudentIdCard = forwardRef<HTMLDivElement, StudentIdCardProps>(
           }
         : undefined;
 
-    const displayRoll = student.rollNumber || 'BFCTC-2026-0001';
+    const displayRoll = student.rollNumber || 'XXXX';
 
     return (
       <div
@@ -235,40 +235,37 @@ export const StudentIdCard = forwardRef<HTMLDivElement, StudentIdCardProps>(
 
           {/* SECTION 4: STRUCTURED STUDENT INFORMATION PANEL (96px) */}
           <div className="flex h-[96px] w-full shrink-0 flex-col justify-center bg-white px-4">
-            <div className="flex flex-col justify-center space-y-1.5 rounded-[6px] border border-[#082B63]/12 border-l-[3.5px] border-l-[#F5B51B] bg-slate-50/90 px-3 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]">
+            <div className="flex flex-col justify-center space-y-1.5 rounded-[6px] border border-[#082B63]/12 border-l-[3.5px] border-l-[#F5B51B] bg-slate-50/90 px-2.5 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]">
               {/* Course */}
-              <div className="grid grid-cols-[19px_50px_1fr] items-start gap-1.5 text-[10.2px] leading-[1.18]">
+              <div className="grid grid-cols-[18px_78px_1fr] items-start gap-1.5 text-[10px] leading-[1.16]">
                 <span className="mt-[0.5px] flex h-[17px] w-[17px] items-center justify-center rounded-[3px] bg-[#082B63] text-[#F8C135]">
                   <GraduationCap className="h-[10.5px] w-[10.5px]" strokeWidth={2.2} aria-hidden="true" />
                 </span>
-                <span className="pt-[1px] font-semibold text-slate-600">Course:</span>
-                <span className="pt-[1px] font-bold text-[#082B63] leading-[1.18] break-words">
+                <span className="pt-[1px] font-semibold text-slate-600 whitespace-nowrap">Course:</span>
+                <span className="pt-[1px] font-bold text-[#082B63] leading-[1.16] break-words">
                   {student.course || '—'}
                 </span>
               </div>
 
-              {/* Roll No. */}
-              <div className="grid grid-cols-[19px_50px_1fr] items-center gap-1.5 text-[10.2px] leading-tight">
+              {/* Father's Name */}
+              <div className="grid grid-cols-[18px_78px_1fr] items-center gap-1.5 text-[10px] leading-tight">
                 <span className="flex h-[17px] w-[17px] items-center justify-center rounded-[3px] bg-[#082B63] text-[#F8C135]">
-                  <Hash className="h-[10px] w-[10px]" strokeWidth={2.2} aria-hidden="true" />
+                  <Users className="h-[10px] w-[10px]" strokeWidth={2.2} aria-hidden="true" />
                 </span>
-                <span className="font-semibold text-slate-600">Roll No.:</span>
-                <span
-                  className="font-bold text-[#124A91] tabular-nums whitespace-nowrap text-[10.2px]"
-                  style={{ fontFamily: '"IBM Plex Mono", ui-monospace, monospace' }}
-                >
-                  {displayRoll}
+                <span className="font-semibold text-slate-600 whitespace-nowrap">Father&apos;s Name:</span>
+                <span className="font-bold text-[#082B63] leading-[1.16] break-words text-[10px]">
+                  {student.fatherName || 'XXXX'}
                 </span>
               </div>
 
               {/* Contact */}
-              <div className="grid grid-cols-[19px_50px_1fr] items-center gap-1.5 text-[10.2px] leading-tight">
+              <div className="grid grid-cols-[18px_78px_1fr] items-center gap-1.5 text-[10px] leading-tight">
                 <span className="flex h-[17px] w-[17px] items-center justify-center rounded-[3px] bg-[#082B63] text-[#F8C135]">
                   <Phone className="h-[9.5px] w-[9.5px]" strokeWidth={2.2} aria-hidden="true" />
                 </span>
-                <span className="font-semibold text-slate-600">Contact:</span>
+                <span className="font-semibold text-slate-600 whitespace-nowrap">Contact:</span>
                 <span
-                  className="font-bold text-[#082B63] tabular-nums text-[10.6px]"
+                  className="font-bold text-[#082B63] tabular-nums text-[10.4px]"
                   style={{ fontFamily: '"IBM Plex Mono", ui-monospace, monospace' }}
                 >
                   {student.contactNumber || '—'}

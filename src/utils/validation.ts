@@ -39,6 +39,17 @@ export function validateStudentName(name: string): string | null {
   return null;
 }
 
+export function validateFatherName(name: string): string | null {
+  const cleaned = sanitizeFullName(name);
+  if (cleaned.length < FIELD_LIMITS.fullNameMin) {
+    return "Please enter the father's name (at least 2 characters).";
+  }
+  if (cleaned.length > FIELD_LIMITS.fullNameMax) {
+    return `Father's name must not exceed ${FIELD_LIMITS.fullNameMax} characters.`;
+  }
+  return null;
+}
+
 export function validateContactNumber(phone: string): string | null {
   const cleaned = sanitizeContactNumber(phone);
   if (!cleaned) {
@@ -189,7 +200,7 @@ export function filterAndSortStudents(
     if (courseFilter && s.course !== courseFilter) return false;
     if (statusFilter && s.status !== statusFilter) return false;
     if (q) {
-      const hay = `${s.fullName} ${s.rollNumber} ${s.course} ${s.contactNumber}`.toLowerCase();
+      const hay = `${s.fullName} ${s.fatherName} ${s.rollNumber} ${s.course} ${s.contactNumber}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;

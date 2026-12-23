@@ -544,15 +544,18 @@ export function createApiApp(): Express {
     }
 
     try {
-      const result = await pool.query(
-        'SELECT email, password_hash FROM admin_credentials ORDER BY created_at ASC LIMIT 1',
-      );
-      if (result.rowCount && result.rowCount > 0) {
-        const stored = result.rows[0] as { email: string; password_hash: string };
-        if (emailInput !== stored.email.toLowerCase()) {
+      const countRes = await pool.query('SELECT COUNT(*)::int AS count FROM admin_credentials');
+      const hasDbAdmins = Number(countRes.rows[0]?.count ?? 0) > 0;
+      if (hasDbAdmins) {
+        const result = await pool.query(
+          'SELECT email, password_hash FROM admin_credentials WHERE LOWER(email) = $1 LIMIT 1',
+          [emailInput],
+        );
+        if (!result.rowCount || result.rowCount === 0) {
           res.status(401).json({ error: 'Invalid administrator credentials.' });
           return;
         }
+        const stored = result.rows[0] as { email: string; password_hash: string };
         if (!verifyPassword(password, stored.password_hash)) {
           res.status(401).json({ error: 'Invalid administrator credentials.' });
           return;

@@ -1,5 +1,5 @@
 import type { CourseName } from '../constants/institute';
-import { apiRequest, blobToDataUrl, fileToDataUrl } from '../lib/api';
+import { apiRequest, blobToDataUrl, compressPhotoToDataUrl } from '../lib/api';
 import type {
   StudentRecord,
   StudentRegistrationInput,
@@ -74,7 +74,7 @@ export async function registerStudent(
     throw new Error(photoErr ?? 'Photograph is required.');
   }
 
-  const photoDataUrl = await fileToDataUrl(input.photoFile);
+  const photoDataUrl = await compressPhotoToDataUrl(input.photoFile);
   const response = await apiRequest<{
     student: ApiStudentPayload;
     cardUploadToken: string;
@@ -154,7 +154,7 @@ export async function updateStudent(
   if (input.photoFile) {
     const photoErr = validatePhotoFile(input.photoFile);
     if (photoErr) throw new Error(photoErr);
-    photoDataUrl = await fileToDataUrl(input.photoFile);
+    photoDataUrl = await compressPhotoToDataUrl(input.photoFile);
   }
 
   const response = await apiRequest<{ student: ApiStudentPayload }>(

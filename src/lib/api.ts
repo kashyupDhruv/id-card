@@ -52,11 +52,20 @@ export async function apiRequest<T>(
     : null;
 
   if (!response.ok) {
-    const message =
+    const serverMessage =
       data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
         ? data.error
-        : `Request failed with status ${response.status}.`;
-    throw new ApiError(message, response.status);
+        : '';
+    if (serverMessage) {
+      throw new ApiError(serverMessage, response.status);
+    }
+    if (response.status === 413) {
+      throw new ApiError('Uploaded image is too large. Please choose a smaller photo.', 413);
+    }
+    if (response.status === 404) {
+      throw new ApiError('API endpoint not found (404). Verify Vercel API routing and redeploy.', 404);
+    }
+    throw new ApiError(`Request failed with status ${response.status}.`, response.status);
   }
 
   return data as T;
@@ -90,6 +99,96 @@ export function blobToDataUrl(blob: Blob): Promise<string> {
     reader.onerror = () => reject(new Error('Unable to encode image data.'));
     reader.readAsDataURL(blob);
   });
+}
+
+const MAX_PHOTO_DIMENSION = 1200;
+const PHOTO_PASSTHROUGH_BYTES = 600_000;
+const PHOTO_TARGET_MAX_BYTES = 2_400_000;
+const PHOTO_FALLBACK_MAX_BYTES = 2_800_000;
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Unable to decode selected image file.'));
+    img.src = src;
+  });
+}
+
+function canvasToJpegBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (blob) {
+          resolve(blob);
+        } else {
+          reject(new Error('Unable to optimize image file.'));
+        }
+      },
+      'image/jpeg',
+      quality,
+    );
+  });
+}
+
+/**
+ * Resizes and compresses large student photographs on the client so JSON base64
+ * payloads stay comfortably under Vercel's 4.5 MB serverless body limit.
+ */
+export async function compressPhotoToDataUrl(file: File): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await loadImageElement(objectUrl);
+    const width = img.naturalWidth;
+    const height = img.naturalHeight;
+
+    if (!width || !height) {
+      throw new Error('Selected image appears to be invalid.');
+    }
+
+    if (
+      file.size <= PHOTO_PASSTHROUGH_BYTES &&
+      width <= MAX_PHOTO_DIMENSION &&
+      height <= MAX_PHOTO_DIMENSION
+    ) {
+      return await fileToDataUrl(file);
+    }
+
+    const scale = Math.min(1, MAX_PHOTO_DIMENSION / Math.max(width, height));
+    const targetWidth = Math.max(1, Math.round(width * scale));
+    const targetHeight = Math.max(1, Math.round(height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetWidth;
+    canvas.height = targetHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      if (file.size <= PHOTO_FALLBACK_MAX_BYTES) {
+        return await fileToDataUrl(file);
+      }
+      throw new Error('Unable to optimize photo. Please choose a smaller image.');
+    }
+
+    // Paint white background so transparent PNGs convert cleanly to JPEG
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, targetWidth, targetHeight);
+    ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+    let blob = await canvasToJpegBlob(canvas, 0.85);
+    if (blob.size > PHOTO_TARGET_MAX_BYTES) {
+      blob = await canvasToJpegBlob(canvas, 0.72);
+    }
+    return await blobToDataUrl(blob);
+  } catch (error) {
+    if (file.size <= PHOTO_FALLBACK_MAX_BYTES) {
+      return await fileToDataUrl(file);
+    }
+    throw error instanceof Error
+      ? error
+      : new Error('Unable to process selected image. Please try another JPG or PNG photo.');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 export function parseFriendlyError(error: unknown): string {

@@ -1,6 +1,8 @@
 import type { CourseName } from '../constants/institute';
 import { apiRequest, blobToDataUrl, compressPhotoToDataUrl } from '../lib/api';
 import type {
+  PaymentStatus,
+  PublicPaymentSummary,
   StudentRecord,
   StudentRegistrationInput,
   StudentStatus,
@@ -20,6 +22,7 @@ import {
 
 interface ApiStudentPayload {
   id: string;
+  applicationId?: string;
   fullName: string;
   fatherName?: string;
   photographURL: string;
@@ -28,13 +31,25 @@ interface ApiStudentPayload {
   rollNumber: string;
   status: string;
   idCardURL: string;
+  paymentStatus?: string;
+  paymentRequired?: boolean;
+  createdByAdmin?: boolean;
   createdAt: string | null;
   updatedAt: string | null;
 }
 
-// Ephemeral in-memory map of single-registration upload tokens so RegistrationSuccessPage
-// can save the generated CR80 PNG right after submission without exposing write access publicly.
-const cardUploadTokens = new Map<string, string>();
+// Ephemeral in-memory map of student registration payment tokens (never localStorage).
+const paymentTokens = new Map<string, string>();
+
+export function getPaymentToken(applicationId: string): string {
+  return paymentTokens.get(applicationId.toUpperCase()) ?? '';
+}
+
+export function setPaymentToken(applicationId: string, token: string): void {
+  if (applicationId && token) {
+    paymentTokens.set(applicationId.toUpperCase(), token);
+  }
+}
 
 function toDate(value: string | null | undefined): Date | null {
   if (!value) return null;
@@ -42,9 +57,24 @@ function toDate(value: string | null | undefined): Date | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
+function normalizePaymentStatus(raw: string | undefined): PaymentStatus {
+  switch (raw) {
+    case 'PROOF_SUBMITTED':
+    case 'VERIFICATION_PENDING':
+    case 'VERIFIED':
+    case 'REJECTED':
+    case 'FREE_ADMIN':
+    case 'UNPAID':
+      return raw;
+    default:
+      return 'UNPAID';
+  }
+}
+
 function mapApiStudent(data: ApiStudentPayload): StudentRecord {
   return {
     id: data.id,
+    applicationId: data.applicationId || `BFCTC-APP-${data.id.replace(/^stu_/, '').toUpperCase()}`,
     fullName: data.fullName,
     fatherName: data.fatherName || '',
     photographURL: data.photographURL,
@@ -53,14 +83,23 @@ function mapApiStudent(data: ApiStudentPayload): StudentRecord {
     rollNumber: data.rollNumber,
     status: data.status === 'disabled' ? 'disabled' : 'active',
     idCardURL: data.idCardURL || '',
+    paymentStatus: normalizePaymentStatus(data.paymentStatus),
+    paymentRequired: data.paymentRequired !== false,
+    createdByAdmin: Boolean(data.createdByAdmin),
     createdAt: toDate(data.createdAt),
     updatedAt: toDate(data.updatedAt),
   };
 }
 
+export interface RegisterStudentResult {
+  student: StudentRecord;
+  applicationId: string;
+  paymentSummary: PublicPaymentSummary;
+}
+
 export async function registerStudent(
   input: StudentRegistrationInput,
-): Promise<StudentRecord> {
+): Promise<RegisterStudentResult> {
   const fullName = sanitizeFullName(input.fullName);
   const fatherName = sanitizeFullName(input.fatherName);
   const contactNumber = sanitizeContactNumber(input.contactNumber);
@@ -90,7 +129,9 @@ export async function registerStudent(
   const photoDataUrl = await compressPhotoToDataUrl(input.photoFile);
   const response = await apiRequest<{
     student: ApiStudentPayload;
-    cardUploadToken: string;
+    applicationId: string;
+    paymentToken: string;
+    paymentSummary: PublicPaymentSummary;
   }>('/api/students', {
     method: 'POST',
     body: JSON.stringify({
@@ -103,9 +144,62 @@ export async function registerStudent(
     }),
   });
 
-  if (response.cardUploadToken) {
-    cardUploadTokens.set(response.student.id, response.cardUploadToken);
+  if (response.applicationId && response.paymentToken) {
+    setPaymentToken(response.applicationId, response.paymentToken);
   }
+
+  return {
+    student: mapApiStudent(response.student),
+    applicationId: response.applicationId,
+    paymentSummary: response.paymentSummary,
+  };
+}
+
+export async function createFreeAdminStudent(
+  input: StudentRegistrationInput,
+): Promise<StudentRecord> {
+  const fullName = sanitizeFullName(input.fullName);
+  const fatherName = sanitizeFullName(input.fatherName);
+  const contactNumber = sanitizeContactNumber(input.contactNumber);
+  const rollNumber = sanitizeRollNumber(input.rollNumber);
+  const course = input.course;
+
+  const nameErr = validateStudentName(fullName);
+  if (nameErr) throw new Error(nameErr);
+
+  const fatherErr = validateFatherName(fatherName);
+  if (fatherErr) throw new Error(fatherErr);
+
+  const courseErr = validateCourse(course);
+  if (courseErr) throw new Error(courseErr);
+
+  const phoneErr = validateContactNumber(contactNumber);
+  if (phoneErr) throw new Error(phoneErr);
+
+  const rollErr = validateRollNumber(rollNumber);
+  if (rollErr) throw new Error(rollErr);
+
+  const photoErr = validatePhotoFile(input.photoFile);
+  if (photoErr || !input.photoFile) {
+    throw new Error(photoErr ?? 'Photograph is required.');
+  }
+
+  const photoDataUrl = await compressPhotoToDataUrl(input.photoFile);
+  const response = await apiRequest<{ student: ApiStudentPayload }>(
+    '/api/admin/students/free',
+    {
+      method: 'POST',
+      requireAuth: true,
+      body: JSON.stringify({
+        fullName,
+        fatherName,
+        course,
+        contactNumber,
+        rollNumber,
+        photoDataUrl,
+      }),
+    },
+  );
 
   return mapApiStudent(response.student);
 }
@@ -116,15 +210,14 @@ export async function uploadIdCardPng(
   pngBlob: Blob,
 ): Promise<string> {
   const pngDataUrl = await blobToDataUrl(pngBlob);
-  const cardUploadToken = cardUploadTokens.get(studentId) ?? '';
   const response = await apiRequest<{ idCardURL: string }>(
     `/api/students/${encodeURIComponent(studentId)}/card-png`,
     {
       method: 'POST',
-      body: JSON.stringify({ pngDataUrl, cardUploadToken }),
+      requireAuth: true,
+      body: JSON.stringify({ pngDataUrl }),
     },
   );
-  cardUploadTokens.delete(studentId);
   return response.idCardURL;
 }
 

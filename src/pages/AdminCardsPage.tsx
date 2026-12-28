@@ -7,12 +7,14 @@ import {
   Eye,
   FileDown,
   Loader2,
+  Lock,
   Pencil,
   Printer,
   RefreshCw,
   Search,
   Trash2,
   User,
+  Wallet,
   X,
 } from 'lucide-react';
 import { EditStudentModal } from '../components/EditStudentModal';
@@ -31,6 +33,7 @@ import {
   downloadIdCardPdfFromElement,
   downloadIdCardPngFromElement,
 } from '../utils/idCardExport';
+import { getPaymentStatusMeta, isIdCardUnlocked } from '../utils/payment';
 
 interface AdminCardsPageProps {
   students: StudentRecord[];
@@ -54,9 +57,11 @@ function CardGalleryItem({
   const hiddenExportRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState<'png' | 'pdf' | 'regen' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const unlocked = isIdCardUnlocked(student.paymentStatus);
+  const paymentMeta = getPaymentStatusMeta(student.paymentStatus);
 
   async function handlePng() {
-    if (!hiddenExportRef.current) return;
+    if (!unlocked || !hiddenExportRef.current) return;
     setBusy('png');
     setNotice(null);
     try {
@@ -69,7 +74,7 @@ function CardGalleryItem({
   }
 
   async function handlePdf() {
-    if (!hiddenExportRef.current) return;
+    if (!unlocked || !hiddenExportRef.current) return;
     setBusy('pdf');
     setNotice(null);
     try {
@@ -82,7 +87,7 @@ function CardGalleryItem({
   }
 
   async function handleRegenerate() {
-    if (!hiddenExportRef.current) return;
+    if (!unlocked || !hiddenExportRef.current) return;
     setBusy('regen');
     setNotice(null);
     try {
@@ -100,15 +105,37 @@ function CardGalleryItem({
   return (
     <div className="flex flex-col rounded-xl border border-slate-200 bg-white p-4">
       {/* Offscreen full-scale export source using the SAME centralized StudentIdCard */}
-      <div className="fixed -left-[9999px] top-0 pointer-events-none" aria-hidden="true">
-        <StudentIdCard ref={hiddenExportRef} student={student} />
-      </div>
-
-      {/* Scaled Preview */}
-      <div className="flex justify-center">
-        <div className="overflow-hidden rounded border border-slate-200 shadow-sm">
-          <StudentIdCard student={student} scale={0.72} />
+      {unlocked && (
+        <div className="fixed -left-[9999px] top-0 pointer-events-none" aria-hidden="true">
+          <StudentIdCard ref={hiddenExportRef} student={student} />
         </div>
+      )}
+
+      {/* Scaled Preview or Locked Overlay */}
+      <div className="flex justify-center">
+        {unlocked ? (
+          <div className="overflow-hidden rounded border border-slate-200 shadow-sm">
+            <StudentIdCard student={student} scale={0.72} />
+          </div>
+        ) : (
+          <div className="flex h-[350px] w-[220px] flex-col items-center justify-center rounded border border-dashed border-amber-300 bg-amber-50/70 px-4 text-center">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-amber-700 ring-1 ring-amber-200">
+              <Lock className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <p className="mt-3 text-xs font-bold text-[#0b1f4d]">ID Card Locked</p>
+            <p className="mt-1 text-[11px] text-slate-600">
+              Verify the ₹100 UPI payment before generating or downloading this card.
+            </p>
+            <button
+              type="button"
+              onClick={() => onNavigate({ page: 'admin-payments' })}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[#0b1f4d] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#112d6e]"
+            >
+              <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
+              Verify Payment
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="mt-4 border-t border-slate-100 pt-3">
@@ -124,15 +151,21 @@ function CardGalleryItem({
             {student.status === 'active' ? 'Active' : 'Disabled'}
           </span>
         </div>
-        <p className="font-mono text-xs text-[#0891b2] tabular-nums">{student.rollNumber}</p>
+        <div className="mt-0.5 flex items-center justify-between gap-2">
+          <p className="font-mono text-xs text-[#0891b2] tabular-nums">{student.rollNumber}</p>
+          <span className={`inline-flex rounded px-1.5 py-0.5 text-[10px] font-semibold ${paymentMeta.badgeClass}`}>
+            {paymentMeta.label}
+          </span>
+        </div>
 
         <div className="mt-3 grid grid-cols-6 gap-1.5">
           <button
             type="button"
             onClick={() => onNavigate({ page: 'preview', studentId: student.id })}
-            title="Preview & Print"
+            disabled={!unlocked}
+            title={unlocked ? 'Preview & Print' : 'Locked until payment is verified'}
             aria-label={`Preview ${student.fullName} ID card`}
-            className="flex h-9 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"
+            className="flex h-9 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Eye className="h-4 w-4" />
           </button>
@@ -148,39 +181,40 @@ function CardGalleryItem({
           <button
             type="button"
             onClick={handlePng}
-            disabled={busy !== null}
-            title="Download PNG"
+            disabled={!unlocked || busy !== null}
+            title={unlocked ? 'Download PNG' : 'Locked until payment is verified'}
             aria-label={`Download PNG for ${student.fullName}`}
-            className="flex h-9 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="flex h-9 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {busy === 'png' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
           </button>
           <button
             type="button"
             onClick={handlePdf}
-            disabled={busy !== null}
-            title="Download Single-Page PDF"
+            disabled={!unlocked || busy !== null}
+            title={unlocked ? 'Download Single-Page PDF' : 'Locked until payment is verified'}
             aria-label={`Download PDF for ${student.fullName}`}
-            className="flex h-9 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="flex h-9 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {busy === 'pdf' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}
           </button>
           <button
             type="button"
             onClick={() => onNavigate({ page: 'preview', studentId: student.id })}
-            title="Print CR80"
+            disabled={!unlocked}
+            title={unlocked ? 'Print CR80' : 'Locked until payment is verified'}
             aria-label={`Print CR80 card for ${student.fullName}`}
-            className="flex h-9 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"
+            className="flex h-9 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Printer className="h-4 w-4" />
           </button>
           <button
             type="button"
             onClick={handleRegenerate}
-            disabled={busy !== null}
-            title="Regenerate & Archive"
+            disabled={!unlocked || busy !== null}
+            title={unlocked ? 'Regenerate & Archive' : 'Locked until payment is verified'}
             aria-label={`Regenerate ID card for ${student.fullName}`}
-            className="flex h-9 items-center justify-center rounded-lg border border-[#0891b2]/50 text-[#0891b2] hover:bg-[#f0f9ff] disabled:opacity-50"
+            className="flex h-9 items-center justify-center rounded-lg border border-[#0891b2]/50 text-[#0891b2] hover:bg-[#f0f9ff] disabled:cursor-not-allowed disabled:opacity-40"
           >
             {busy === 'regen' ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
           </button>
@@ -368,29 +402,30 @@ export function AdminCardsPage({
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[780px] border-collapse text-left text-sm">
+          <table className="w-full min-w-[760px] border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-white text-xs font-semibold text-slate-600">
-                <th className="px-4 py-3">Student</th>
-                <th className="px-4 py-3">Roll No.</th>
-                <th className="px-4 py-3">Course</th>
-                <th className="px-4 py-3">Contact</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Manage</th>
+                <th className="px-3 py-3">Student</th>
+                <th className="px-2.5 py-3">Roll No.</th>
+                <th className="px-2.5 py-3">Course</th>
+                <th className="px-2.5 py-3">Contact</th>
+                <th className="px-2.5 py-3">Payment</th>
+                <th className="px-2.5 py-3">Status</th>
+                <th className="px-3 py-3 text-right">Manage</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 Array.from({ length: 3 }).map((_, i) => (
                   <tr key={i}>
-                    <td colSpan={6} className="px-4 py-4">
+                    <td colSpan={7} className="px-4 py-4">
                       <div className="h-7 animate-pulse rounded bg-slate-100" />
                     </td>
                   </tr>
                 ))
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-sm text-slate-500">
+                  <td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-500">
                     {students.length === 0
                       ? 'No submitted student IDs yet.'
                       : 'No submitted IDs match your current search and status filter.'}
@@ -399,11 +434,12 @@ export function AdminCardsPage({
               ) : (
                 filtered.map((student) => {
                   const busy = actionBusyId === student.id;
+                  const paymentMeta = getPaymentStatusMeta(student.paymentStatus);
                   return (
                     <tr key={student.id} className="transition-colors hover:bg-slate-50/70">
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-3">
-                          <div className="h-10 w-8 shrink-0 overflow-hidden rounded border border-slate-200 bg-slate-100">
+                      <td className="px-3 py-2.5 max-w-[210px]">
+                        <div className="flex items-center gap-2.5">
+                          <div className="h-9 w-7 shrink-0 overflow-hidden rounded border border-slate-200 bg-slate-100">
                             {student.photographURL ? (
                               <img
                                 src={student.photographURL}
@@ -413,7 +449,7 @@ export function AdminCardsPage({
                               />
                             ) : (
                               <div className="flex h-full w-full items-center justify-center text-slate-400">
-                                <User className="h-4 w-4" />
+                                <User className="h-3.5 w-3.5" />
                               </div>
                             )}
                           </div>
@@ -421,27 +457,34 @@ export function AdminCardsPage({
                             <p className="font-semibold text-[#0b1f4d] truncate">
                               {student.fullName}
                             </p>
-                            <p className="text-xs text-slate-500 truncate">
+                            <p className="text-[11px] text-slate-500 truncate">
                               {student.fatherName ? `Father: ${student.fatherName}` : 'Father: —'}
                             </p>
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs font-medium text-[#0891b2] tabular-nums whitespace-nowrap">
+                      <td className="px-2.5 py-2.5 font-mono text-xs font-medium text-[#0891b2] tabular-nums whitespace-nowrap">
                         {student.rollNumber}
                       </td>
                       <td
-                        className="px-4 py-3 max-w-[210px] truncate text-slate-700"
+                        className="px-2.5 py-2.5 max-w-[140px] truncate text-xs text-slate-700"
                         title={student.course}
                       >
                         {student.course}
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
+                      <td className="px-2.5 py-2.5 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
                         {student.contactNumber}
                       </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
+                      <td className="px-2.5 py-2.5 whitespace-nowrap">
                         <span
-                          className={`inline-flex items-center rounded px-2 py-0.5 text-xs font-semibold ${
+                          className={`inline-flex items-center rounded px-2 py-0.5 text-[11px] font-semibold ${paymentMeta.badgeClass}`}
+                        >
+                          {paymentMeta.label}
+                        </span>
+                      </td>
+                      <td className="px-2.5 py-2.5 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center rounded px-2 py-0.5 text-[11px] font-semibold ${
                             student.status === 'active'
                               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                               : 'bg-amber-50 text-amber-700 border border-amber-200'
@@ -450,14 +493,15 @@ export function AdminCardsPage({
                           {student.status === 'active' ? 'Active' : 'Disabled'}
                         </span>
                       </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-1.5">
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-1">
                           <button
                             type="button"
                             onClick={() => setEditing(student)}
                             disabled={busy}
+                            title="Edit Submitted ID"
                             aria-label={`Edit submitted ID for ${student.fullName}`}
-                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-[#0b1f4d] hover:bg-slate-50 disabled:opacity-50"
+                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-[#0b1f4d] hover:bg-slate-50 disabled:opacity-50"
                           >
                             <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                             Edit
@@ -472,7 +516,7 @@ export function AdminCardsPage({
                                 : `Enable ID for ${student.fullName}`
                             }
                             title={student.status === 'active' ? 'Disable ID' : 'Enable ID'}
-                            className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold disabled:opacity-50 ${
+                            className={`flex h-8 w-8 items-center justify-center rounded-lg border disabled:opacity-50 ${
                               student.status === 'active'
                                 ? 'border-amber-200 bg-amber-50/70 text-amber-700 hover:bg-amber-100/70'
                                 : 'border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-100/70'
@@ -485,7 +529,6 @@ export function AdminCardsPage({
                             ) : (
                               <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                             )}
-                            {student.status === 'active' ? 'Disable' : 'Enable'}
                           </button>
                           <button
                             type="button"

@@ -7,16 +7,25 @@ import type { CourseName } from './constants/institute';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { parseFriendlyError } from './lib/api';
 import { AdminCardsPage } from './pages/AdminCardsPage';
+import { AdminCreateFreeIdPage } from './pages/AdminCreateFreeIdPage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { AdminLoginPage } from './pages/AdminLoginPage';
+import { AdminPaymentsPage } from './pages/AdminPaymentsPage';
 import { AdminStudentDetailPage } from './pages/AdminStudentDetailPage';
 import { AdminStudentsPage } from './pages/AdminStudentsPage';
 import { HomePage } from './pages/HomePage';
 import { IdCardPreviewPage } from './pages/IdCardPreviewPage';
+import { PaymentPage } from './pages/PaymentPage';
 import { RegistrationPage } from './pages/RegistrationPage';
 import { RegistrationSuccessPage } from './pages/RegistrationSuccessPage';
+import { listAdminPayments } from './services/paymentService';
 import { listAllStudents } from './services/studentService';
-import type { AppRoute, StudentRecord } from './types/student';
+import type {
+  AppRoute,
+  PaymentStats,
+  PublicPaymentSummary,
+  StudentRecord,
+} from './types/student';
 
 function parseHashRoute(hash: string): AppRoute {
   const cleaned = hash.replace(/^#/, '').split('?')[0] || '/';
@@ -24,12 +33,20 @@ function parseHashRoute(hash: string): AppRoute {
 
   if (parts.length === 0) return { page: 'home' };
   if (parts[0] === 'register') return { page: 'register' };
+  if (parts[0] === 'payment') {
+    return {
+      page: 'payment',
+      applicationId: parts[1] ? decodeURIComponent(parts[1]) : undefined,
+    };
+  }
   if (parts[0] === 'success') return { page: 'success' };
   if (parts[0] === 'preview') {
     return { page: 'preview', studentId: parts[1] ? decodeURIComponent(parts[1]) : undefined };
   }
   if (parts[0] === 'admin') {
     if (parts[1] === 'login') return { page: 'admin-login' };
+    if (parts[1] === 'payments') return { page: 'admin-payments' };
+    if (parts[1] === 'create-free') return { page: 'admin-create-free' };
     if (parts[1] === 'students' && parts[2]) {
       return { page: 'admin-student-detail', studentId: decodeURIComponent(parts[2]) };
     }
@@ -46,6 +63,10 @@ function routeToHash(route: AppRoute): string {
       return '#/';
     case 'register':
       return '#/register';
+    case 'payment':
+      return route.applicationId
+        ? `#/payment/${encodeURIComponent(route.applicationId)}`
+        : '#/payment';
     case 'success':
       return '#/success';
     case 'preview':
@@ -54,6 +75,10 @@ function routeToHash(route: AppRoute): string {
       return '#/admin/login';
     case 'admin-dashboard':
       return '#/admin';
+    case 'admin-payments':
+      return '#/admin/payments';
+    case 'admin-create-free':
+      return '#/admin/create-free';
     case 'admin-students':
       return '#/admin/students';
     case 'admin-student-detail':
@@ -71,10 +96,14 @@ function PortalApp() {
   );
   const [preselectedCourse, setPreselectedCourse] = useState<CourseName | ''>('');
   const [recentStudent, setRecentStudent] = useState<StudentRecord | null>(null);
+  const [activePaymentSummary, setActivePaymentSummary] = useState<PublicPaymentSummary | null>(
+    null,
+  );
 
   const [students, setStudents] = useState<StudentRecord[]>([]);
   const [studentsLoading, setStudentsLoading] = useState(false);
   const [studentsError, setStudentsError] = useState<string | null>(null);
+  const [paymentStats, setPaymentStats] = useState<PaymentStats | null>(null);
 
   useEffect(() => {
     function onHashChange() {
@@ -88,6 +117,9 @@ function PortalApp() {
     if (next.page === 'success' && next.student) {
       setRecentStudent(next.student);
     }
+    if (next.page === 'payment' && next.summary) {
+      setActivePaymentSummary(next.summary);
+    }
     const targetHash = routeToHash(next);
     if (window.location.hash !== targetHash) {
       window.location.hash = targetHash;
@@ -95,6 +127,16 @@ function PortalApp() {
     setRoute(next);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
+
+  const loadPaymentStats = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      const result = await listAdminPayments({ status: 'all' });
+      setPaymentStats(result.stats);
+    } catch {
+      // Keep previous stats on transient refresh error
+    }
+  }, [isAdmin]);
 
   const loadStudents = useCallback(async () => {
     if (!isAdmin) return;
@@ -113,10 +155,12 @@ function PortalApp() {
   useEffect(() => {
     if (authReady && isAdmin) {
       void loadStudents();
+      void loadPaymentStats();
     } else if (authReady && !isAdmin) {
       setStudents([]);
+      setPaymentStats(null);
     }
-  }, [authReady, isAdmin, loadStudents]);
+  }, [authReady, isAdmin, loadStudents, loadPaymentStats]);
 
   const handleStudentUpdated = useCallback((updated: StudentRecord) => {
     setStudents((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
@@ -126,10 +170,35 @@ function PortalApp() {
   const handleStudentDeleted = useCallback((studentId: string) => {
     setStudents((prev) => prev.filter((s) => s.id !== studentId));
     setRecentStudent((prev) => (prev && prev.id === studentId ? null : prev));
-  }, []);
+    void loadPaymentStats();
+  }, [loadPaymentStats]);
+
+  const handleRegistrationSuccess = useCallback(
+    (result: {
+      student: StudentRecord;
+      applicationId: string;
+      paymentSummary: PublicPaymentSummary;
+    }) => {
+      setPreselectedCourse('');
+      setRecentStudent(result.student);
+      setActivePaymentSummary(result.paymentSummary);
+      if (isAdmin) {
+        setStudents((prev) => [result.student, ...prev]);
+        void loadPaymentStats();
+      }
+      navigate({
+        page: 'payment',
+        applicationId: result.applicationId,
+        summary: result.paymentSummary,
+      });
+    },
+    [isAdmin, loadPaymentStats, navigate],
+  );
 
   const isAdminRoute =
     route.page === 'admin-dashboard' ||
+    route.page === 'admin-payments' ||
+    route.page === 'admin-create-free' ||
     route.page === 'admin-students' ||
     route.page === 'admin-student-detail' ||
     route.page === 'admin-cards';
@@ -151,14 +220,25 @@ function PortalApp() {
       return (
         <RegistrationPage
           initialCourse={preselectedCourse}
-          onSuccess={(student) => {
-            setPreselectedCourse('');
-            setRecentStudent(student);
-            if (isAdmin) {
-              setStudents((prev) => [student, ...prev]);
-            }
-            navigate({ page: 'success', student });
-          }}
+          onSuccess={handleRegistrationSuccess}
+          onCheckPaymentStatus={() => navigate({ page: 'payment' })}
+        />
+      );
+    }
+
+    if (route.page === 'payment') {
+      const matchedSummary =
+        route.summary ??
+        (activePaymentSummary &&
+        (!route.applicationId || activePaymentSummary.applicationId === route.applicationId)
+          ? activePaymentSummary
+          : null);
+      return (
+        <PaymentPage
+          initialApplicationId={route.applicationId ?? matchedSummary?.applicationId ?? ''}
+          initialSummary={matchedSummary}
+          onSummaryUpdated={(summary) => setActivePaymentSummary(summary)}
+          onNavigate={navigate}
         />
       );
     }
@@ -169,10 +249,8 @@ function PortalApp() {
         return (
           <RegistrationPage
             initialCourse={preselectedCourse}
-            onSuccess={(student) => {
-              setRecentStudent(student);
-              navigate({ page: 'success', student });
-            }}
+            onSuccess={handleRegistrationSuccess}
+            onCheckPaymentStatus={() => navigate({ page: 'payment' })}
           />
         );
       }
@@ -226,6 +304,7 @@ function PortalApp() {
         <IdCardPreviewPage
           student={target}
           onBack={() => navigate({ page: 'admin-cards' })}
+          onOpenPayments={() => navigate({ page: 'admin-payments' })}
         />
       );
     }
@@ -260,7 +339,11 @@ function PortalApp() {
           route={route}
           adminEmail={user.email}
           loading={studentsLoading}
-          onRefresh={() => void loadStudents()}
+          pendingPaymentCount={paymentStats?.pendingVerification ?? 0}
+          onRefresh={() => {
+            void loadStudents();
+            void loadPaymentStats();
+          }}
           onNavigate={navigate}
           onSignOut={async () => {
             await signOutAdmin();
@@ -270,8 +353,28 @@ function PortalApp() {
           {route.page === 'admin-dashboard' && (
             <AdminDashboardPage
               students={students}
+              paymentStats={paymentStats}
               loading={studentsLoading}
               error={studentsError}
+              onNavigate={navigate}
+            />
+          )}
+          {route.page === 'admin-payments' && (
+            <AdminPaymentsPage
+              onNavigate={navigate}
+              onPaymentChanged={() => {
+                void loadStudents();
+                void loadPaymentStats();
+              }}
+            />
+          )}
+          {route.page === 'admin-create-free' && (
+            <AdminCreateFreeIdPage
+              onStudentCreated={(student) => {
+                setStudents((prev) => [student, ...prev]);
+                void loadPaymentStats();
+              }}
+              onStudentUpdated={handleStudentUpdated}
               onNavigate={navigate}
             />
           )}

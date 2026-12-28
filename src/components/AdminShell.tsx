@@ -4,7 +4,9 @@ import {
   LayoutDashboard,
   LogOut,
   RefreshCw,
+  UserPlus,
   Users,
+  Wallet,
 } from 'lucide-react';
 import { INSTITUTE } from '../constants/institute';
 import type { AppRoute } from '../types/student';
@@ -13,6 +15,7 @@ interface AdminShellProps {
   route: AppRoute;
   adminEmail: string | null;
   loading: boolean;
+  pendingPaymentCount?: number;
   onRefresh: () => void;
   onNavigate: (route: AppRoute) => void;
   onSignOut: () => void;
@@ -23,17 +26,37 @@ export function AdminShell({
   route,
   adminEmail,
   loading,
+  pendingPaymentCount = 0,
   onRefresh,
   onNavigate,
   onSignOut,
   children,
 }: AdminShellProps) {
-  const links: { label: string; icon: typeof LayoutDashboard; active: boolean; target: AppRoute }[] = [
+  const links: {
+    label: string;
+    icon: typeof LayoutDashboard;
+    active: boolean;
+    target: AppRoute;
+    badge?: number;
+  }[] = [
     {
       label: 'Dashboard',
       icon: LayoutDashboard,
       active: route.page === 'admin-dashboard',
       target: { page: 'admin-dashboard' },
+    },
+    {
+      label: 'Payment Verification',
+      icon: Wallet,
+      active: route.page === 'admin-payments',
+      target: { page: 'admin-payments' },
+      badge: pendingPaymentCount,
+    },
+    {
+      label: 'Create ID – Free',
+      icon: UserPlus,
+      active: route.page === 'admin-create-free',
+      target: { page: 'admin-create-free' },
     },
     {
       label: 'Students',
@@ -91,7 +114,18 @@ export function AdminShell({
                   }`}
                 >
                   <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  {item.label}
+                  <span className="truncate">{item.label}</span>
+                  {item.badge && item.badge > 0 ? (
+                    <span
+                      className={`ml-auto inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                        item.active
+                          ? 'bg-[#f5c842] text-[#0b1f4d]'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  ) : null}
                 </button>
               );
             })}

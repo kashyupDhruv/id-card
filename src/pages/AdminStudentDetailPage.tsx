@@ -6,6 +6,7 @@ import {
   Download,
   FileDown,
   Loader2,
+  Lock,
   Pencil,
   Printer,
   RefreshCw,
@@ -26,6 +27,7 @@ import {
   downloadIdCardPdfFromElement,
   downloadIdCardPngFromElement,
 } from '../utils/idCardExport';
+import { getPaymentStatusMeta, isIdCardUnlocked } from '../utils/payment';
 
 interface AdminStudentDetailPageProps {
   student: StudentRecord;
@@ -46,6 +48,8 @@ export function AdminStudentDetailPage({
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const cardUnlocked = isIdCardUnlocked(student.paymentStatus);
+  const paymentMeta = getPaymentStatusMeta(student.paymentStatus);
 
   async function handleRegenerateCard() {
     if (!cardRef.current) return;
@@ -225,6 +229,23 @@ export function AdminStudentDetailPage({
               </dd>
             </div>
             <div>
+              <dt className="text-xs font-medium text-slate-500">Application ID</dt>
+              <dd className="mt-0.5 font-mono text-xs font-semibold text-[#0b1f4d]">
+                {student.applicationId || '—'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs font-medium text-slate-500">Payment Status</dt>
+              <dd className="mt-0.5">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold ${paymentMeta.badgeClass}`}
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${paymentMeta.dotClass}`} />
+                  {paymentMeta.label}
+                </span>
+              </dd>
+            </div>
+            <div>
               <dt className="text-xs font-medium text-slate-500">Stored Card Status</dt>
               <dd className="mt-0.5 text-slate-800">
                 {student.idCardURL ? 'Saved in Neon PostgreSQL' : 'Not yet archived'}
@@ -232,55 +253,77 @@ export function AdminStudentDetailPage({
             </div>
           </dl>
 
-          <div className="flex flex-wrap gap-2.5">
-            <button
-              type="button"
-              onClick={handlePng}
-              disabled={busy !== null}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#0b1f4d] px-4 py-2 text-sm font-semibold text-white hover:bg-[#112d6e] disabled:opacity-60"
-            >
-              {busy === 'png' ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Download className="h-4 w-4" />
-              )}
-              Download PNG
-            </button>
-            <button
-              type="button"
-              onClick={handlePdf}
-              disabled={busy !== null}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#0b1f4d] bg-white px-4 py-2 text-sm font-semibold text-[#0b1f4d] hover:bg-slate-50 disabled:opacity-60"
-            >
-              {busy === 'pdf' ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <FileDown className="h-4 w-4" />
-              )}
-              Single-Page PDF
-            </button>
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
-            >
-              <Printer className="h-4 w-4" />
-              Print CR80
-            </button>
-            <button
-              type="button"
-              onClick={handleRegenerateCard}
-              disabled={busy !== null}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#0891b2] bg-white px-4 py-2 text-sm font-semibold text-[#0891b2] hover:bg-[#f0f9ff] disabled:opacity-60"
-            >
-              {busy === 'regen' ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <RefreshCw className="h-4 w-4" />
-              )}
-              Regenerate &amp; Save
-            </button>
-          </div>
+          {!cardUnlocked ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 text-sm text-amber-900">
+              <div className="flex items-start gap-2.5">
+                <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                <div>
+                  <p className="font-bold">ID Card Generation Locked</p>
+                  <p className="mt-1 text-xs text-amber-800">
+                    This student registered under the ₹100 UPI payment workflow. Manually verify
+                    the payment before downloading, printing, or generating the official ID card.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate({ page: 'admin-payments' })}
+                    className="mt-3 rounded-lg bg-[#0b1f4d] px-4 py-2 text-xs font-semibold text-white hover:bg-[#112d6e]"
+                  >
+                    Open Payment Verification
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                onClick={handlePng}
+                disabled={busy !== null}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#0b1f4d] px-4 py-2 text-sm font-semibold text-white hover:bg-[#112d6e] disabled:opacity-60"
+              >
+                {busy === 'png' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Download className="h-4 w-4" />
+                )}
+                Download PNG
+              </button>
+              <button
+                type="button"
+                onClick={handlePdf}
+                disabled={busy !== null}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#0b1f4d] bg-white px-4 py-2 text-sm font-semibold text-[#0b1f4d] hover:bg-slate-50 disabled:opacity-60"
+              >
+                {busy === 'pdf' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <FileDown className="h-4 w-4" />
+                )}
+                Single-Page PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+              >
+                <Printer className="h-4 w-4" />
+                Print CR80
+              </button>
+              <button
+                type="button"
+                onClick={handleRegenerateCard}
+                disabled={busy !== null}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#0891b2] bg-white px-4 py-2 text-sm font-semibold text-[#0891b2] hover:bg-[#f0f9ff] disabled:opacity-60"
+              >
+                {busy === 'regen' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-4 w-4" />
+                )}
+                Regenerate &amp; Save
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

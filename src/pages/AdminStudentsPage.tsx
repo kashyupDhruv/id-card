@@ -6,6 +6,7 @@ import {
   CreditCard,
   Download,
   Eye,
+  Lock,
   Pencil,
   Search,
   Trash2,
@@ -17,6 +18,7 @@ import { parseFriendlyError } from '../lib/api';
 import { deleteStudentRecord, toggleStudentStatus } from '../services/studentService';
 import type { AppRoute, StudentRecord } from '../types/student';
 import { exportStudentsToXlsx } from '../utils/excelExport';
+import { getPaymentStatusMeta, isIdCardUnlocked } from '../utils/payment';
 import {
   filterAndSortStudents,
   type SortDirection,
@@ -191,7 +193,7 @@ export function AdminStudentsPage({
       {/* Responsive Data Table */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[820px] border-collapse text-left text-sm">
+          <table className="w-full min-w-[920px] border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                 <th className="px-4 py-3">Photo</th>
@@ -223,6 +225,7 @@ export function AdminStudentsPage({
                   </button>
                 </th>
                 <th className="px-4 py-3">Contact</th>
+                <th className="px-4 py-3">Payment</th>
                 <th className="px-4 py-3">
                   <button
                     type="button"
@@ -240,14 +243,14 @@ export function AdminStudentsPage({
               {loading ? (
                 Array.from({ length: 4 }).map((_, i) => (
                   <tr key={i}>
-                    <td colSpan={8} className="px-4 py-4">
+                    <td colSpan={9} className="px-4 py-4">
                       <div className="h-6 animate-pulse rounded bg-slate-100" />
                     </td>
                   </tr>
                 ))
               ) : paged.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-12 text-center text-sm text-slate-500">
+                  <td colSpan={9} className="px-4 py-12 text-center text-sm text-slate-500">
                     {students.length === 0
                       ? 'No students have registered yet.'
                       : 'No student records match your current search and filters.'}
@@ -256,6 +259,8 @@ export function AdminStudentsPage({
               ) : (
                 paged.map((student) => {
                   const busy = actionBusyId === student.id;
+                  const unlocked = isIdCardUnlocked(student.paymentStatus);
+                  const paymentMeta = getPaymentStatusMeta(student.paymentStatus);
                   return (
                     <tr key={student.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="px-4 py-2.5">
@@ -286,6 +291,13 @@ export function AdminStudentsPage({
                       <td className="px-4 py-2.5 font-mono text-xs text-slate-700 tabular-nums">
                         {student.contactNumber}
                       </td>
+                      <td className="px-4 py-2.5 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center rounded px-2 py-0.5 text-[11px] font-semibold ${paymentMeta.badgeClass}`}
+                        >
+                          {paymentMeta.label}
+                        </span>
+                      </td>
                       <td className="px-4 py-2.5 text-xs font-semibold">
                         <span
                           className={
@@ -298,7 +310,7 @@ export function AdminStudentsPage({
                         </span>
                       </td>
                       <td className="px-4 py-2.5 text-xs text-slate-600">
-                        {student.idCardURL ? 'Archived' : 'Ready'}
+                        {!unlocked ? 'Locked' : student.idCardURL ? 'Archived' : 'Ready'}
                       </td>
                       <td className="px-4 py-2.5">
                         <div className="flex items-center justify-end gap-1">
@@ -325,20 +337,32 @@ export function AdminStudentsPage({
                           >
                             <Pencil className="h-4 w-4" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onNavigate({
-                                page: 'preview',
-                                studentId: student.id,
-                              })
-                            }
-                            aria-label={`Preview ID card for ${student.fullName}`}
-                            title="Preview ID Card"
-                            className="rounded p-1.5 text-slate-600 hover:bg-slate-100 hover:text-[#0891b2]"
-                          >
-                            <CreditCard className="h-4 w-4" />
-                          </button>
+                          {unlocked ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onNavigate({
+                                  page: 'preview',
+                                  studentId: student.id,
+                                })
+                              }
+                              aria-label={`Preview ID card for ${student.fullName}`}
+                              title="Preview ID Card"
+                              className="rounded p-1.5 text-slate-600 hover:bg-slate-100 hover:text-[#0891b2]"
+                            >
+                              <CreditCard className="h-4 w-4" />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onNavigate({ page: 'admin-payments' })}
+                              aria-label={`Verify payment to unlock ID card for ${student.fullName}`}
+                              title="Locked — Verify Payment First"
+                              className="rounded p-1.5 text-amber-600 hover:bg-amber-50"
+                            >
+                              <Lock className="h-4 w-4" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleToggleStatus(student)}

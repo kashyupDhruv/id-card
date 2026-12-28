@@ -4,8 +4,7 @@ import { SearchableCourseSelect } from '../components/SearchableCourseSelect';
 import { StudentIdCard } from '../components/StudentIdCard';
 import { ID_CARD_SPEC, INSTITUTE, type CourseName } from '../constants/institute';
 import { parseFriendlyError } from '../lib/api';
-import { registerStudent } from '../services/studentService';
-import type { StudentRecord } from '../types/student';
+import { registerStudent, type RegisterStudentResult } from '../services/studentService';
 import {
   sanitizeContactNumber,
   sanitizeFullName,
@@ -20,10 +19,15 @@ import {
 
 interface RegistrationPageProps {
   initialCourse?: CourseName | '';
-  onSuccess: (student: StudentRecord) => void;
+  onSuccess: (result: RegisterStudentResult) => void;
+  onCheckPaymentStatus?: () => void;
 }
 
-export function RegistrationPage({ initialCourse = '', onSuccess }: RegistrationPageProps) {
+export function RegistrationPage({
+  initialCourse = '',
+  onSuccess,
+  onCheckPaymentStatus,
+}: RegistrationPageProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [fullName, setFullName] = useState('');
@@ -132,9 +136,19 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
           Student Registration
         </h1>
         <p className="mt-2 text-sm text-slate-600">
-          Complete the six required fields below to register yourself. Your official Student
-          ID card will be downloaded and issued by the institute administrator.
+          Complete the six required fields below to submit your application. On the next step,
+          pay the fixed <strong className="text-[#0b1f4d]">₹100</strong> registration fee via
+          direct UPI and submit your payment proof for manual verification.
         </p>
+        {onCheckPaymentStatus && (
+          <button
+            type="button"
+            onClick={onCheckPaymentStatus}
+            className="mt-2 inline-flex items-center text-xs font-semibold text-[#0891b2] underline-offset-2 hover:underline"
+          >
+            Already registered? Pay ₹100 / submit proof / check status
+          </button>
+        )}
       </div>
 
       <div className="mt-8 grid items-start gap-8 lg:grid-cols-[1.15fr_0.85fr]">
@@ -388,10 +402,10 @@ export function RegistrationPage({ initialCourse = '', onSuccess }: Registration
               {submitting ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  Submitting Registration...
+                  Saving Registration...
                 </>
               ) : (
-                'Submit Registration'
+                'Continue to ₹100 UPI Payment'
               )}
             </button>
           </div>

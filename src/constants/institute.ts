@@ -13,6 +13,20 @@ export const INSTITUTE = {
 } as const;
 
 /**
+ * Official BFCTC direct UPI payment configuration (no payment gateway).
+ */
+export const PAYMENT_CONFIG = {
+  upiId: 'ravibadgujjarfic@ybl',
+  receiverName: 'Bright Future Computer Training Centre',
+  registrationFeeInr: 100,
+  currency: 'INR',
+  method: 'UPI',
+  defaultNote: 'BFCTC ID Registration',
+  maxScreenshotBytes: 5 * 1024 * 1024, // 5 MB
+  allowedScreenshotTypes: ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'] as const,
+} as const;
+
+/**
  * Exact, approved list of all 13 courses offered by BFCTC.
  * Do not remove, rename, or merge any course.
  */

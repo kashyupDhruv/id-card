@@ -5,6 +5,7 @@ import { parseFriendlyError } from '../lib/api';
 import { uploadIdCardPng } from '../services/studentService';
 import type { AppRoute, StudentRecord } from '../types/student';
 import { captureIdCardPngDataUrl, dataUrlToBlob } from '../utils/idCardExport';
+import { isIdCardUnlocked } from '../utils/payment';
 
 interface RegistrationSuccessPageProps {
   student: StudentRecord;
@@ -27,9 +28,15 @@ export function RegistrationSuccessPage({
   );
   const [uploadError, setUploadError] = useState<string | null>(null);
 
-  // Archive the generated CR80 PNG silently for the administrator without exposing downloads to students.
+  // Archive the generated CR80 PNG silently only for authenticated admins on unlocked records.
   useEffect(() => {
-    if (student.idCardURL || uploadedOnceRef.current || !cardRef.current) {
+    if (
+      !isAdmin ||
+      !isIdCardUnlocked(student.paymentStatus) ||
+      student.idCardURL ||
+      uploadedOnceRef.current ||
+      !cardRef.current
+    ) {
       return;
     }
     uploadedOnceRef.current = true;

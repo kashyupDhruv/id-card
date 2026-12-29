@@ -50,7 +50,8 @@ const APPROVED_COURSES = new Set<string>([
 
 const ALLOWED_MIME_TYPES = new Set<string>(['image/jpeg', 'image/png', 'image/webp']);
 
-const INSTITUTE_ADMIN_EMAIL = 'devilkashyup@gmail.com';
+const SUPER_ADMIN_EMAIL = 'rktiitm@gmail.com';
+const SUPER_ADMIN_ROLE = 'SUPER_ADMIN' as const;
 const UPI_ID = 'ravibadgujjarfic@ybl';
 const UPI_RECEIVER_NAME = 'Bright Future Computer Training Centre';
 const REGISTRATION_FEE_INR = 100;
@@ -198,9 +199,31 @@ export function ensureSchema(): Promise<void> {
             id TEXT PRIMARY KEY,
             email TEXT NOT NULL UNIQUE,
             password_hash TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'REVOKED',
+            is_active BOOLEAN NOT NULL DEFAULT FALSE,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
           );
+
+          ALTER TABLE admin_credentials
+            ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'REVOKED';
+          ALTER TABLE admin_credentials
+            ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT FALSE;
+
+          DO $$
+          BEGIN
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_constraint WHERE conname = 'chk_admin_credentials_role'
+            ) THEN
+              ALTER TABLE admin_credentials
+                ADD CONSTRAINT chk_admin_credentials_role
+                CHECK (role IN ('SUPER_ADMIN', 'REVOKED'));
+            END IF;
+          END $$;
+
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_single_super_admin
+            ON admin_credentials (role)
+            WHERE role = 'SUPER_ADMIN';
 
           CREATE INDEX IF NOT EXISTS idx_students_created_at ON students (created_at DESC);
           CREATE INDEX IF NOT EXISTS idx_students_status ON students (status);
@@ -250,14 +273,22 @@ function safeEqualText(a: string, b: string): boolean {
 
 interface SessionPayload {
   email: string;
-  role: 'admin';
+  role: typeof SUPER_ADMIN_ROLE;
   exp: number;
 }
 
+function isSuperAdminEmail(email: string | null | undefined): boolean {
+  return typeof email === 'string' && email.trim().toLowerCase() === SUPER_ADMIN_EMAIL;
+}
+
 function signSessionToken(email: string): string {
+  const normalizedEmail = email.trim().toLowerCase();
+  if (!isSuperAdminEmail(normalizedEmail)) {
+    throw new Error('Only the authorized Super Admin account may receive a session token.');
+  }
   const payload: SessionPayload = {
-    email,
-    role: 'admin',
+    email: SUPER_ADMIN_EMAIL,
+    role: SUPER_ADMIN_ROLE,
     exp: Date.now() + SESSION_TTL_MS,
   };
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
@@ -280,9 +311,20 @@ function verifySessionToken(token: string): SessionPayload | null {
 
   try {
     const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as SessionPayload;
-    if (!payload || payload.role !== 'admin' || typeof payload.exp !== 'number') return null;
+    if (
+      !payload ||
+      payload.role !== SUPER_ADMIN_ROLE ||
+      !isSuperAdminEmail(payload.email) ||
+      typeof payload.exp !== 'number'
+    ) {
+      return null;
+    }
     if (Date.now() > payload.exp) return null;
-    return payload;
+    return {
+      email: SUPER_ADMIN_EMAIL,
+      role: SUPER_ADMIN_ROLE,
+      exp: payload.exp,
+    };
   } catch {
     return null;
   }
@@ -300,14 +342,63 @@ function getAuthenticatedAdmin(req: Request): SessionPayload | null {
   return verifySessionToken(token);
 }
 
-function requireAdmin(req: Request, res: Response, next: NextFunction): void {
+async function verifyLiveSuperAdmin(
+  admin: SessionPayload,
+): Promise<{ email: string; role: typeof SUPER_ADMIN_ROLE } | null> {
+  if (admin.role !== SUPER_ADMIN_ROLE || !isSuperAdminEmail(admin.email)) {
+    return null;
+  }
+
+  const result = await pool.query(
+    'SELECT email, role, is_active FROM admin_credentials WHERE LOWER(email) = $1 LIMIT 1',
+    [SUPER_ADMIN_EMAIL],
+  );
+  if (result.rowCount && result.rowCount > 0) {
+    const row = result.rows[0] as { email: string; role: string; is_active: boolean };
+    if (
+      isSuperAdminEmail(row.email) &&
+      row.role === SUPER_ADMIN_ROLE &&
+      row.is_active === true
+    ) {
+      return { email: row.email, role: SUPER_ADMIN_ROLE };
+    }
+    return null;
+  }
+
+  // Fallback only if admin_credentials table is completely empty and ADMIN_PASSCODE env is configured
+  const envPasscode = Boolean(process.env.ADMIN_PASSCODE?.trim());
+  if (!envPasscode) return null;
+  const countRes = await pool.query('SELECT COUNT(*)::int AS count FROM admin_credentials');
+  if (Number(countRes.rows[0]?.count ?? 0) === 0) {
+    return { email: SUPER_ADMIN_EMAIL, role: SUPER_ADMIN_ROLE };
+  }
+  return null;
+}
+
+async function requireAdmin(req: Request, res: Response, next: NextFunction): Promise<void> {
   const admin = getAuthenticatedAdmin(req);
   if (!admin) {
-    res.status(401).json({ error: 'Administrator sign-in required.' });
+    res.status(401).json({ error: 'Super Admin sign-in required.' });
     return;
   }
-  (req as Request & { admin?: SessionPayload }).admin = admin;
-  next();
+  try {
+    const liveSuperAdmin = await verifyLiveSuperAdmin(admin);
+    if (!liveSuperAdmin) {
+      res.status(403).json({
+        error: 'Access denied. Only the authorized Super Admin may perform this action.',
+      });
+      return;
+    }
+    (req as Request & { admin?: SessionPayload }).admin = {
+      email: liveSuperAdmin.email,
+      role: liveSuperAdmin.role,
+      exp: admin.exp,
+    };
+    next();
+  } catch (error) {
+    console.error('Super Admin authorization check failed:', error);
+    res.status(500).json({ error: 'Unable to verify administrator authorization.' });
+  }
 }
 
 // Stateless HMAC signing key for opaque student lookup tokens (works across Vercel cold starts, never hardcoded)
@@ -956,16 +1047,17 @@ export function createApiApp(): Express {
       );
       const dbClaimed = (dbResult.rowCount ?? 0) > 0;
       const configured = dbClaimed || envPasscode;
-      const admin = getAuthenticatedAdmin(req);
+      const tokenAdmin = getAuthenticatedAdmin(req);
+      const liveSuperAdmin = tokenAdmin ? await verifyLiveSuperAdmin(tokenAdmin) : null;
       res.json({
         configured,
         source: dbClaimed ? 'db' : envPasscode ? 'env' : 'unclaimed',
-        authenticated: Boolean(admin),
-        admin: admin
+        authenticated: Boolean(liveSuperAdmin),
+        admin: liveSuperAdmin
           ? {
-              email: admin.email,
-              role: admin.role,
-              isPrimary: admin.email.trim().toLowerCase() === INSTITUTE_ADMIN_EMAIL.toLowerCase(),
+              email: liveSuperAdmin.email,
+              role: SUPER_ADMIN_ROLE,
+              isPrimary: true,
             }
           : null,
       });
@@ -975,11 +1067,11 @@ export function createApiApp(): Express {
     }
   });
 
-  // One-time atomic first-run admin setup
+  // One-time atomic first-run Super Admin setup (permanently locked once configured)
   app.post('/api/auth/setup', async (req, res) => {
     if (process.env.ADMIN_PASSCODE?.trim()) {
       res.status(409).json({
-        error: 'Admin passcode is already managed via server environment configuration.',
+        error: 'Super Admin access is already managed via server environment configuration.',
       });
       return;
     }
@@ -987,10 +1079,16 @@ export function createApiApp(): Express {
     const emailRaw =
       typeof req.body?.email === 'string'
         ? req.body.email.trim().toLowerCase()
-        : INSTITUTE_ADMIN_EMAIL;
+        : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!emailRaw || !emailRaw.includes('@')) {
       res.status(400).json({ error: 'Enter a valid administrator email address.' });
+      return;
+    }
+    if (!isSuperAdminEmail(emailRaw)) {
+      res.status(403).json({
+        error: 'Only the authorized Super Admin account may be configured.',
+      });
       return;
     }
     if (password.length < 8) {
@@ -1005,25 +1103,25 @@ export function createApiApp(): Express {
       const existing = await client.query('SELECT COUNT(*)::int AS count FROM admin_credentials');
       if (Number(existing.rows[0]?.count ?? 0) > 0) {
         await client.query('ROLLBACK');
-        res.status(409).json({ error: 'Administrator account has already been configured.' });
+        res.status(409).json({ error: 'Super Admin account has already been configured.' });
         return;
       }
 
       const passwordHash = hashPassword(password);
       await client.query(
-        `INSERT INTO admin_credentials (id, email, password_hash)
-         VALUES ($1, $2, $3)`,
-        ['primary_admin', emailRaw, passwordHash],
+        `INSERT INTO admin_credentials (id, email, password_hash, role, is_active)
+         VALUES ($1, $2, $3, $4, TRUE)`,
+        ['super_admin', SUPER_ADMIN_EMAIL, passwordHash, SUPER_ADMIN_ROLE],
       );
       await client.query('COMMIT');
 
-      const token = signSessionToken(emailRaw);
+      const token = signSessionToken(SUPER_ADMIN_EMAIL);
       res.status(201).json({
         token,
         admin: {
-          email: emailRaw,
-          role: 'admin',
-          isPrimary: emailRaw.trim().toLowerCase() === INSTITUTE_ADMIN_EMAIL.toLowerCase(),
+          email: SUPER_ADMIN_EMAIL,
+          role: SUPER_ADMIN_ROLE,
+          isPrimary: true,
         },
       });
     } catch (error) {
@@ -1049,16 +1147,31 @@ export function createApiApp(): Express {
       const hasDbAdmins = Number(countRes.rows[0]?.count ?? 0) > 0;
       if (hasDbAdmins) {
         const result = await pool.query(
-          'SELECT email, password_hash FROM admin_credentials WHERE LOWER(email) = $1 LIMIT 1',
+          'SELECT email, password_hash, role, is_active FROM admin_credentials WHERE LOWER(email) = $1 LIMIT 1',
           [emailInput],
         );
         if (!result.rowCount || result.rowCount === 0) {
           res.status(401).json({ error: 'Invalid administrator credentials.' });
           return;
         }
-        const stored = result.rows[0] as { email: string; password_hash: string };
+        const stored = result.rows[0] as {
+          email: string;
+          password_hash: string;
+          role: string;
+          is_active: boolean;
+        };
         if (!verifyPassword(password, stored.password_hash)) {
           res.status(401).json({ error: 'Invalid administrator credentials.' });
+          return;
+        }
+        if (
+          !isSuperAdminEmail(stored.email) ||
+          stored.role !== SUPER_ADMIN_ROLE ||
+          stored.is_active !== true
+        ) {
+          res.status(403).json({
+            error: 'Administrator access for this account has been revoked.',
+          });
           return;
         }
         const token = signSessionToken(stored.email);
@@ -1066,8 +1179,8 @@ export function createApiApp(): Express {
           token,
           admin: {
             email: stored.email,
-            role: 'admin',
-            isPrimary: stored.email.trim().toLowerCase() === INSTITUTE_ADMIN_EMAIL.toLowerCase(),
+            role: SUPER_ADMIN_ROLE,
+            isPrimary: true,
           },
         });
         return;
@@ -1075,19 +1188,16 @@ export function createApiApp(): Express {
 
       const envPasscode = process.env.ADMIN_PASSCODE?.trim();
       if (envPasscode) {
-        if (
-          emailInput !== INSTITUTE_ADMIN_EMAIL.toLowerCase() ||
-          !safeEqualText(password, envPasscode)
-        ) {
+        if (!isSuperAdminEmail(emailInput) || !safeEqualText(password, envPasscode)) {
           res.status(401).json({ error: 'Invalid administrator credentials.' });
           return;
         }
-        const token = signSessionToken(INSTITUTE_ADMIN_EMAIL);
+        const token = signSessionToken(SUPER_ADMIN_EMAIL);
         res.json({
           token,
           admin: {
-            email: INSTITUTE_ADMIN_EMAIL,
-            role: 'admin',
+            email: SUPER_ADMIN_EMAIL,
+            role: SUPER_ADMIN_ROLE,
             isPrimary: true,
           },
         });
@@ -1095,7 +1205,7 @@ export function createApiApp(): Express {
       }
 
       res.status(403).json({
-        error: 'No administrator password has been configured yet. Complete first-run setup.',
+        error: 'No Super Admin password has been configured yet. Complete first-run setup.',
       });
     } catch (error) {
       console.error('Admin login error:', error);

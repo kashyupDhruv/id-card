@@ -123,7 +123,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         user,
         authReady,
-        isAdmin: Boolean(user),
+        isAdmin: Boolean(user && user.role === 'SUPER_ADMIN'),
         adminChecking,
         authConfigured,
         authSource,

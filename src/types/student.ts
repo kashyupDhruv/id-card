@@ -133,7 +133,7 @@ export interface PaymentAuditLogEntry {
 
 export interface AdminUser {
   email: string;
-  role: 'admin';
+  role: 'SUPER_ADMIN';
   isPrimary?: boolean;
 }
 

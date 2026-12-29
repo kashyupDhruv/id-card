@@ -99,7 +99,7 @@ export function AdminShell({
                 <>
                   <p className="mt-0.5 text-xs text-slate-500 truncate">{adminEmail}</p>
                   <p className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-[#0891b2]">
-                    {isPrimaryAdmin ? 'Main Administrator' : 'Administrator'}
+                    {isPrimaryAdmin ? 'Super Admin' : 'Restricted'}
                   </p>
                 </>
               )}

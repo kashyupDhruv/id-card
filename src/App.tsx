@@ -327,6 +327,7 @@ function PortalApp() {
         <AdminShell
           route={route}
           adminEmail={user.email}
+          isPrimaryAdmin={Boolean(user.isPrimary)}
           loading={studentsLoading}
           pendingPaymentCount={paymentStats?.pendingVerification ?? 0}
           onRefresh={() => {

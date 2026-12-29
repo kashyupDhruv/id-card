@@ -14,6 +14,7 @@ import type { AppRoute } from '../types/student';
 interface AdminShellProps {
   route: AppRoute;
   adminEmail: string | null;
+  isPrimaryAdmin?: boolean;
   loading: boolean;
   pendingPaymentCount?: number;
   onRefresh: () => void;
@@ -25,6 +26,7 @@ interface AdminShellProps {
 export function AdminShell({
   route,
   adminEmail,
+  isPrimaryAdmin = false,
   loading,
   pendingPaymentCount = 0,
   onRefresh,
@@ -94,7 +96,12 @@ export function AdminShell({
                 {INSTITUTE.acronym} Portal
               </p>
               {adminEmail && (
-                <p className="mt-0.5 text-xs text-slate-500 truncate">{adminEmail}</p>
+                <>
+                  <p className="mt-0.5 text-xs text-slate-500 truncate">{adminEmail}</p>
+                  <p className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-[#0891b2]">
+                    {isPrimaryAdmin ? 'Main Administrator' : 'Administrator'}
+                  </p>
+                </>
               )}
             </div>
           </div>

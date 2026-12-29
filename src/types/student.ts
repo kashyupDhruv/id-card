@@ -134,6 +134,7 @@ export interface PaymentAuditLogEntry {
 export interface AdminUser {
   email: string;
   role: 'admin';
+  isPrimary?: boolean;
 }
 
 export interface StudentRegistrationInput {

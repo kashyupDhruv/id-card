@@ -961,7 +961,13 @@ export function createApiApp(): Express {
         configured,
         source: dbClaimed ? 'db' : envPasscode ? 'env' : 'unclaimed',
         authenticated: Boolean(admin),
-        admin: admin ? { email: admin.email, role: admin.role } : null,
+        admin: admin
+          ? {
+              email: admin.email,
+              role: admin.role,
+              isPrimary: admin.email.trim().toLowerCase() === INSTITUTE_ADMIN_EMAIL.toLowerCase(),
+            }
+          : null,
       });
     } catch (error) {
       console.error('Auth status error:', error);
@@ -1014,7 +1020,11 @@ export function createApiApp(): Express {
       const token = signSessionToken(emailRaw);
       res.status(201).json({
         token,
-        admin: { email: emailRaw, role: 'admin' },
+        admin: {
+          email: emailRaw,
+          role: 'admin',
+          isPrimary: emailRaw.trim().toLowerCase() === INSTITUTE_ADMIN_EMAIL.toLowerCase(),
+        },
       });
     } catch (error) {
       await client.query('ROLLBACK');
@@ -1052,7 +1062,14 @@ export function createApiApp(): Express {
           return;
         }
         const token = signSessionToken(stored.email);
-        res.json({ token, admin: { email: stored.email, role: 'admin' } });
+        res.json({
+          token,
+          admin: {
+            email: stored.email,
+            role: 'admin',
+            isPrimary: stored.email.trim().toLowerCase() === INSTITUTE_ADMIN_EMAIL.toLowerCase(),
+          },
+        });
         return;
       }
 
@@ -1066,7 +1083,14 @@ export function createApiApp(): Express {
           return;
         }
         const token = signSessionToken(INSTITUTE_ADMIN_EMAIL);
-        res.json({ token, admin: { email: INSTITUTE_ADMIN_EMAIL, role: 'admin' } });
+        res.json({
+          token,
+          admin: {
+            email: INSTITUTE_ADMIN_EMAIL,
+            role: 'admin',
+            isPrimary: true,
+          },
+        });
         return;
       }
 

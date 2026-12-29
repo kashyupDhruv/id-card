@@ -6,12 +6,14 @@ import {
   CreditCard,
   Download,
   Eye,
+  FolderArchive,
   Lock,
   Pencil,
   Search,
   Trash2,
   User,
 } from 'lucide-react';
+import { BulkExportModal } from '../components/BulkExportModal';
 import { EditStudentModal } from '../components/EditStudentModal';
 import { COURSES } from '../constants/institute';
 import { parseFriendlyError } from '../lib/api';
@@ -51,6 +53,7 @@ export function AdminStudentsPage({
 
   const [editing, setEditing] = useState<StudentRecord | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<StudentRecord | null>(null);
+  const [showBulkExport, setShowBulkExport] = useState(false);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -121,15 +124,25 @@ export function AdminStudentsPage({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => exportStudentsToXlsx(filtered)}
-          disabled={filtered.length === 0}
-          className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#0b1f4d] bg-white px-4 py-2 text-sm font-semibold text-[#0b1f4d] hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap self-start sm:self-auto"
-        >
-          <Download className="h-4 w-4" aria-hidden="true" />
-          Export XLSX
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setShowBulkExport(true)}
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#0b1f4d] px-4 py-2 text-sm font-semibold text-white hover:bg-[#112d6e] whitespace-nowrap"
+          >
+            <FolderArchive className="h-4 w-4" aria-hidden="true" />
+            Download All ID Cards (ZIP)
+          </button>
+          <button
+            type="button"
+            onClick={() => exportStudentsToXlsx(filtered)}
+            disabled={filtered.length === 0}
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#0b1f4d] bg-white px-4 py-2 text-sm font-semibold text-[#0b1f4d] hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            Export XLSX
+          </button>
+        </div>
       </div>
 
       {actionError && (
@@ -482,6 +495,9 @@ export function AdminStudentsPage({
             </div>
           </div>
         </div>
+      )}
+      {showBulkExport && (
+        <BulkExportModal onClose={() => setShowBulkExport(false)} />
       )}
     </div>
   );

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   Ban,
   CheckCircle2,
   Clock,
@@ -12,6 +13,7 @@ import {
   Loader2,
   Search,
   ShieldCheck,
+  Trash2,
   User,
   Wallet,
   X,
@@ -19,6 +21,7 @@ import {
 import { parseFriendlyError } from '../lib/api';
 import {
   approveAdminPayment,
+  deleteAdminPayment,
   fetchAdminPaymentScreenshotBlobUrl,
   fetchPaymentAuditLogs,
   listAdminPayments,
@@ -31,7 +34,12 @@ import type {
   PaymentStats,
 } from '../types/student';
 import { exportPaymentsToCsv, exportPaymentsToXlsx } from '../utils/excelExport';
-import { formatInr, getPaymentStatusMeta } from '../utils/payment';
+import {
+  formatInr,
+  getDeletePaymentRules,
+  getPaymentStatusMeta,
+  validateDeletePaymentInput,
+} from '../utils/payment';
 
 interface AdminPaymentsPageProps {
   onNavigate: (route: AppRoute) => void;
@@ -100,6 +108,13 @@ export function AdminPaymentsPage({ onNavigate, onPaymentChanged }: AdminPayment
     loading: boolean;
     error: string | null;
   } | null>(null);
+
+  // Delete payment modal
+  const [deleteTarget, setDeleteTarget] = useState<AdminPaymentRecord | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [confirmVerifiedDelete, setConfirmVerifiedDelete] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const loadPayments = useCallback(async () => {
     setLoading(true);
@@ -213,6 +228,60 @@ export function AdminPaymentsPage({ onNavigate, onPaymentChanged }: AdminPayment
       await loadPayments();
     } catch (error) {
       setRejectError(parseFriendlyError(error));
+    } finally {
+      setBusyPaymentId(null);
+    }
+  }
+
+  function openDeleteModal(record: AdminPaymentRecord) {
+    setDeleteTarget(record);
+    setDeleteReason('');
+    setConfirmVerifiedDelete(false);
+    setDeleteConfirmText('');
+    setDeleteError(null);
+  }
+
+  function closeDeleteModal() {
+    if (deleteTarget && busyPaymentId === deleteTarget.paymentId) return;
+    setDeleteTarget(null);
+    setDeleteError(null);
+  }
+
+  async function handleConfirmDelete(event: React.FormEvent) {
+    event.preventDefault();
+    if (!deleteTarget) return;
+    setDeleteError(null);
+    const validationErr = validateDeletePaymentInput({
+      status: deleteTarget.paymentStatus,
+      reason: deleteReason,
+      confirmVerifiedRemoval: confirmVerifiedDelete,
+      confirmationText: deleteConfirmText,
+    });
+    if (validationErr) {
+      setDeleteError(validationErr);
+      return;
+    }
+
+    setBusyPaymentId(deleteTarget.paymentId);
+    try {
+      const result = await deleteAdminPayment({
+        paymentId: deleteTarget.paymentId,
+        reason: deleteReason,
+        confirmVerifiedRemoval: confirmVerifiedDelete,
+        confirmationText: deleteConfirmText,
+      });
+      setDeleteTarget(null);
+      setDeleteReason('');
+      setConfirmVerifiedDelete(false);
+      setDeleteConfirmText('');
+      setFeedback({
+        type: 'success',
+        message: result.message,
+      });
+      onPaymentChanged();
+      await loadPayments();
+    } catch (error) {
+      setDeleteError(parseFriendlyError(error));
     } finally {
       setBusyPaymentId(null);
     }
@@ -586,6 +655,19 @@ export function AdminPaymentsPage({ onNavigate, onPaymentChanged }: AdminPayment
                           >
                             <History className="h-3.5 w-3.5" />
                           </button>
+                          {getDeletePaymentRules(row.paymentStatus).allowed && !row.createdByAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => openDeleteModal(row)}
+                              disabled={busy}
+                              title="Delete Payment Record"
+                              aria-label={`Delete payment record for ${row.studentName} (${row.rollNumber})`}
+                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Delete
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -818,6 +900,203 @@ export function AdminPaymentsPage({ onNavigate, onPaymentChanged }: AdminPayment
           </div>
         </div>
       )}
+
+      {/* Delete Payment Record Confirmation Modal */}
+      {deleteTarget && (() => {
+        const deleteRules = getDeletePaymentRules(deleteTarget.paymentStatus);
+        const isDeleting = busyPaymentId === deleteTarget.paymentId;
+        const isVerifiedDelete = deleteRules.requiresElevatedConfirmation;
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-[1px]"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-payment-modal-title"
+          >
+            <form
+              onSubmit={handleConfirmDelete}
+              className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600 ring-1 ring-red-200">
+                    <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <h2
+                      id="delete-payment-modal-title"
+                      className="font-display text-lg font-bold text-[#0b1f4d]"
+                    >
+                      Delete Payment Record?
+                    </h2>
+                    <p className="mt-0.5 font-mono text-xs text-slate-500">
+                      {deleteTarget.studentName} · Roll: {deleteTarget.rollNumber} ·{' '}
+                      {deleteTarget.applicationId}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeDeleteModal}
+                  disabled={isDeleting}
+                  aria-label="Close delete dialog"
+                  className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <p className="mt-4 text-sm leading-relaxed text-slate-700">
+                Are you sure you want to delete this payment submission? This action will remove the
+                selected payment proof and its associated payment submission record.
+              </p>
+
+              {/* Strict Data Preservation Summary */}
+              <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700">
+                <p className="font-semibold text-[#0b1f4d]">Protected &amp; Never Deleted:</p>
+                <p className="mt-1">
+                  The student registration, roll number, contact number, photograph, generated ID
+                  card, course details, admin accounts, and all other payment records will remain
+                  completely intact.
+                </p>
+              </div>
+
+              {isVerifiedDelete ? (
+                <div className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
+                  <p className="font-bold text-amber-900">
+                    Elevated Confirmation Required — Verified Payment
+                  </p>
+                  <ul className="mt-1.5 list-disc space-y-1 pl-4">
+                    <li>
+                      A minimal financial audit record (UTR{' '}
+                      <span className="font-mono font-semibold">
+                        {deleteTarget.utrNumber || 'N/A'}
+                      </span>
+                      , amount {formatInr(deleteTarget.paymentAmount)}, verifier, and timestamp) will
+                      be permanently preserved.
+                    </li>
+                    <li>
+                      The student&apos;s <strong>VERIFIED</strong> payment status will{' '}
+                      <strong>not</strong> be reset.
+                    </li>
+                    <li>
+                      Deleting this record does <strong>not</strong> refund any money.
+                    </li>
+                  </ul>
+                </div>
+              ) : (
+                <p className="mt-3 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-[#0b1f4d]">
+                  After deletion, the student&apos;s payment status will return to{' '}
+                  <strong>PAYMENT NOT SUBMITTED</strong> so they can submit fresh payment proof.
+                </p>
+              )}
+
+              {deleteError && (
+                <div
+                  role="alert"
+                  className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+                >
+                  {deleteError}
+                </div>
+              )}
+
+              <div className="mt-4">
+                <label
+                  htmlFor="delete-payment-reason"
+                  className="block text-sm font-semibold text-[#0b1f4d]"
+                >
+                  Deletion Reason <span className="text-red-600">*</span>
+                </label>
+                <textarea
+                  id="delete-payment-reason"
+                  rows={2}
+                  maxLength={300}
+                  required
+                  value={deleteReason}
+                  onChange={(e) => {
+                    setDeleteReason(e.target.value);
+                    if (deleteError) setDeleteError(null);
+                  }}
+                  placeholder={
+                    isVerifiedDelete
+                      ? 'Explain why this verified payment record is being removed...'
+                      : 'e.g. Duplicate submission, wrong screenshot uploaded, or reset requested.'
+                  }
+                  className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0891b2]"
+                />
+              </div>
+
+              {isVerifiedDelete && (
+                <div className="mt-4 space-y-3 rounded-lg border border-red-200 bg-red-50/60 p-3.5">
+                  <label className="flex items-start gap-2.5 text-xs text-red-950 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={confirmVerifiedDelete}
+                      onChange={(e) => {
+                        setConfirmVerifiedDelete(e.target.checked);
+                        if (deleteError) setDeleteError(null);
+                      }}
+                      className="mt-0.5 h-4 w-4 rounded border-red-300 text-red-600 focus:ring-red-500"
+                    />
+                    <span>
+                      I understand this removes the verified payment proof record only, preserves
+                      the financial audit record, does <strong>not</strong> issue a refund, and does{' '}
+                      <strong>not</strong> reset the student&apos;s verified status.
+                    </span>
+                  </label>
+                  <div>
+                    <label
+                      htmlFor="delete-payment-confirm-text"
+                      className="block text-xs font-semibold text-red-900"
+                    >
+                      Type <span className="font-mono font-bold">DELETE</span> to confirm
+                    </label>
+                    <input
+                      id="delete-payment-confirm-text"
+                      type="text"
+                      value={deleteConfirmText}
+                      onChange={(e) => {
+                        setDeleteConfirmText(e.target.value);
+                        if (deleteError) setDeleteError(null);
+                      }}
+                      placeholder="DELETE"
+                      className="mt-1 block min-h-[38px] w-full rounded-lg border border-red-300 bg-white px-3 py-1.5 font-mono text-sm uppercase text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-6 flex justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={closeDeleteModal}
+                  disabled={isDeleting}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isDeleting}
+                  className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+                >
+                  {isDeleting ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Deleting...
+                    </>
+                  ) : (
+                    <>
+                      <Trash2 className="h-4 w-4" />
+                      {isVerifiedDelete ? 'Remove Verified Record' : 'Delete Payment Record'}
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
     </div>
   );
 }

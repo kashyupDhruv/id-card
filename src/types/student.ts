@@ -51,6 +51,36 @@ export interface PublicPaymentSummary {
   paymentToken?: string;
 }
 
+export type PaymentLookupMethod = 'rollNumber' | 'contactNumber';
+
+export interface MaskedPaymentRecordSummary {
+  lookupToken: string;
+  maskedName: string;
+  maskedFatherName: string;
+  maskedContact: string;
+  rollNumber: string;
+  course: CourseName;
+  registrationStatus: StudentStatus;
+  paymentStatus: PaymentStatus;
+  paymentAmount: number;
+  paymentMethod: string;
+  upiId: string;
+  receiverName: string;
+  maskedUtrNumber: string;
+  paymentDate: string;
+  rejectionReason: string;
+  hasScreenshot: boolean;
+  submittedAt: string | null;
+  verifiedAt: string | null;
+  createdAt: string | null;
+}
+
+export interface PaymentLookupResponse {
+  method: PaymentLookupMethod | 'token';
+  matchCount: number;
+  records: MaskedPaymentRecordSummary[];
+}
+
 export interface AdminPaymentRecord {
   paymentId: string;
   applicationId: string;

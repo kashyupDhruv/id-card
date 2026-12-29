@@ -76,16 +76,73 @@ export function validateScreenshotFile(
  * Builds the official standard UPI deep link URI for direct ₹100 payment to BFCTC.
  * Note: UPI URI uses fixed amount 100.00 INR and ravibadgujjarfic@ybl.
  */
-export function buildUpiPaymentUri(applicationId?: string): string {
+export function buildUpiPaymentUri(noteSuffix?: string): string {
   const pa = PAYMENT_CONFIG.upiId;
   const pn = encodeURIComponent(PAYMENT_CONFIG.receiverName);
   const am = PAYMENT_CONFIG.registrationFeeInr.toFixed(2);
   const cu = PAYMENT_CONFIG.currency;
-  const noteRaw = applicationId
-    ? `${PAYMENT_CONFIG.defaultNote} ${applicationId}`
+  const cleanSuffix = noteSuffix ? noteSuffix.replace(/\s+/g, ' ').trim() : '';
+  const noteRaw = cleanSuffix
+    ? `${PAYMENT_CONFIG.defaultNote} ${cleanSuffix}`
     : PAYMENT_CONFIG.defaultNote;
   const tn = encodeURIComponent(noteRaw);
   return `upi://pay?pa=${pa}&pn=${pn}&am=${am}&cu=${cu}&tn=${tn}`;
+}
+
+export function normalizeContactForLookup(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length < 10) return '';
+  if (digits.length > 10) return digits.slice(-10);
+  return digits;
+}
+
+export function normalizeRollForLookup(raw: string): string {
+  return raw.replace(/\s+/g, '').trim().toUpperCase();
+}
+
+export function maskStudentName(name: string): string {
+  const cleaned = name.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '—';
+  return cleaned
+    .split(' ')
+    .map((part) => {
+      if (part.length <= 1) return '*';
+      if (part.length === 2) return `${part[0]}*`;
+      if (part.length === 3) return `${part[0]}**`;
+      return `${part.slice(0, 2)}${'*'.repeat(part.length - 2)}`;
+    })
+    .join(' ');
+}
+
+export function maskContactNumber(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length < 4) return 'XXXX';
+  return `XXXXXX${digits.slice(-4)}`;
+}
+
+export function maskUtrNumber(utr: string): string {
+  const cleaned = sanitizeUtrNumber(utr);
+  if (!cleaned) return '';
+  if (cleaned.length <= 4) return '****';
+  return `${'X'.repeat(Math.min(cleaned.length - 4, 8))}${cleaned.slice(-4)}`;
+}
+
+export function getStudentFacingPaymentStatusLabel(status: PaymentStatus): string {
+  switch (status) {
+    case 'UNPAID':
+      return 'PAYMENT NOT SUBMITTED';
+    case 'PROOF_SUBMITTED':
+    case 'VERIFICATION_PENDING':
+      return 'PAYMENT VERIFICATION PENDING';
+    case 'VERIFIED':
+      return 'PAYMENT VERIFIED';
+    case 'REJECTED':
+      return 'PAYMENT REJECTED';
+    case 'FREE_ADMIN':
+      return 'FREE ADMIN REGISTRATION';
+    default:
+      return 'PAYMENT NOT SUBMITTED';
+  }
 }
 
 export function isIdCardUnlocked(status: PaymentStatus): boolean {
@@ -187,4 +244,65 @@ export function computePaymentStats(
     freeAdminCount,
     totalVerifiedCollection,
   };
+}
+
+export interface DeletePaymentRules {
+  allowed: boolean;
+  requiresElevatedConfirmation: boolean;
+  resetsStudentStatusToUnpaid: boolean;
+  preservesFinancialAudit: boolean;
+}
+
+export function getDeletePaymentRules(status: PaymentStatus): DeletePaymentRules {
+  if (status === 'FREE_ADMIN') {
+    return {
+      allowed: false,
+      requiresElevatedConfirmation: false,
+      resetsStudentStatusToUnpaid: false,
+      preservesFinancialAudit: false,
+    };
+  }
+  if (status === 'VERIFIED') {
+    return {
+      allowed: true,
+      requiresElevatedConfirmation: true,
+      resetsStudentStatusToUnpaid: false,
+      preservesFinancialAudit: true,
+    };
+  }
+  return {
+    allowed: true,
+    requiresElevatedConfirmation: false,
+    resetsStudentStatusToUnpaid: true,
+    preservesFinancialAudit: true,
+  };
+}
+
+export function validateDeletePaymentInput(input: {
+  status: PaymentStatus;
+  reason: string;
+  confirmVerifiedRemoval?: boolean;
+  confirmationText?: string;
+}): string | null {
+  const rules = getDeletePaymentRules(input.status);
+  if (!rules.allowed) {
+    return 'Free Admin registrations have no payment submission to delete.';
+  }
+  const cleanedReason = input.reason.replace(/\s+/g, ' ').trim();
+  const minLen = rules.requiresElevatedConfirmation ? 5 : 3;
+  if (cleanedReason.length < minLen) {
+    return `Please enter a clear deletion reason (at least ${minLen} characters).`;
+  }
+  if (cleanedReason.length > 300) {
+    return 'Deletion reason must not exceed 300 characters.';
+  }
+  if (rules.requiresElevatedConfirmation) {
+    if (!input.confirmVerifiedRemoval) {
+      return 'Please confirm you understand that deleting a verified record does not issue a refund or reset verified status.';
+    }
+    if ((input.confirmationText || '').trim().toUpperCase() !== 'DELETE') {
+      return 'Type DELETE to confirm removal of a verified payment record.';
+    }
+  }
+  return null;
 }

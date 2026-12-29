@@ -6,6 +6,7 @@ import {
   Download,
   Eye,
   FileDown,
+  FolderArchive,
   Loader2,
   Lock,
   Pencil,
@@ -17,6 +18,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { BulkExportModal } from '../components/BulkExportModal';
 import { EditStudentModal } from '../components/EditStudentModal';
 import { StudentIdCard } from '../components/StudentIdCard';
 import { ID_CARD_SPEC } from '../constants/institute';
@@ -242,6 +244,7 @@ export function AdminCardsPage({
 
   const [editing, setEditing] = useState<StudentRecord | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<StudentRecord | null>(null);
+  const [showBulkExport, setShowBulkExport] = useState(false);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(
     null,
@@ -327,7 +330,7 @@ export function AdminCardsPage({
         </div>
 
         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-          <div className="relative w-full sm:w-72">
+          <div className="relative w-full sm:w-64">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
@@ -342,12 +345,20 @@ export function AdminCardsPage({
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'disabled')}
             aria-label="Filter by ID status"
-            className="block min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0891b2] sm:w-40"
+            className="block min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0891b2] sm:w-36"
           >
             <option value="all">All Statuses</option>
             <option value="active">Active ({counts.active})</option>
             <option value="disabled">Disabled ({counts.disabled})</option>
           </select>
+          <button
+            type="button"
+            onClick={() => setShowBulkExport(true)}
+            className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg bg-[#0b1f4d] px-4 py-2 text-sm font-semibold text-white hover:bg-[#112d6e] whitespace-nowrap"
+          >
+            <FolderArchive className="h-4 w-4" aria-hidden="true" />
+            Download All ID Cards (ZIP)
+          </button>
         </div>
       </div>
 
@@ -658,6 +669,9 @@ export function AdminCardsPage({
             </div>
           </div>
         </div>
+      )}
+      {showBulkExport && (
+        <BulkExportModal onClose={() => setShowBulkExport(false)} />
       )}
     </div>
   );

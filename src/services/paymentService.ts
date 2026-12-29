@@ -5,11 +5,15 @@ import {
 } from '../lib/api';
 import type {
   AdminPaymentRecord,
+  MaskedPaymentRecordSummary,
   PaymentAuditLogEntry,
+  PaymentLookupResponse,
   PaymentStats,
   PublicPaymentSummary,
 } from '../types/student';
 import {
+  normalizeContactForLookup,
+  normalizeRollForLookup,
   sanitizeUtrNumber,
   validatePaymentDate,
   validateScreenshotFile,
@@ -17,34 +21,64 @@ import {
 } from '../utils/payment';
 import { getPaymentToken, setPaymentToken } from './studentService';
 
-export async function lookupPaymentStatus(params: {
-  applicationId: string;
-  contactNumber?: string;
-  paymentToken?: string;
-}): Promise<PublicPaymentSummary> {
-  const token = params.paymentToken || getPaymentToken(params.applicationId);
-  const res = await apiRequest<{ paymentSummary: PublicPaymentSummary }>('/api/payments/lookup', {
+export async function lookupPaymentByRollNumber(
+  rollNumber: string,
+): Promise<PaymentLookupResponse> {
+  const normalized = normalizeRollForLookup(rollNumber);
+  if (!normalized) {
+    throw new Error('Please enter your registered Roll Number.');
+  }
+  return await apiRequest<PaymentLookupResponse>('/api/payments/lookup', {
     method: 'POST',
     body: JSON.stringify({
-      applicationId: params.applicationId.trim().toUpperCase(),
-      contactNumber: params.contactNumber?.trim() || undefined,
-      paymentToken: token || undefined,
+      method: 'rollNumber',
+      rollNumber: rollNumber.trim(),
     }),
   });
-  if (res.paymentSummary.paymentToken) {
-    setPaymentToken(res.paymentSummary.applicationId, res.paymentSummary.paymentToken);
+}
+
+export async function lookupPaymentByContactNumber(
+  contactNumber: string,
+): Promise<PaymentLookupResponse> {
+  const normalized = normalizeContactForLookup(contactNumber);
+  if (!normalized) {
+    throw new Error('Please enter a valid 10-digit registered Contact Number.');
   }
-  return res.paymentSummary;
+  return await apiRequest<PaymentLookupResponse>('/api/payments/lookup', {
+    method: 'POST',
+    body: JSON.stringify({
+      method: 'contactNumber',
+      contactNumber: normalized,
+    }),
+  });
+}
+
+export async function lookupPaymentByToken(
+  lookupToken: string,
+): Promise<MaskedPaymentRecordSummary> {
+  const res = await apiRequest<PaymentLookupResponse>('/api/payments/lookup', {
+    method: 'POST',
+    body: JSON.stringify({ lookupToken }),
+  });
+  if (!res.records || res.records.length === 0) {
+    throw new Error('No matching registration was found.');
+  }
+  return res.records[0];
 }
 
 export async function submitPaymentProof(input: {
-  applicationId: string;
+  lookupToken?: string;
+  applicationId?: string;
   contactNumber?: string;
   paymentToken?: string;
   utrNumber: string;
   paymentDate: string;
   screenshotFile: File | null;
-}): Promise<{ message: string; paymentSummary: PublicPaymentSummary }> {
+}): Promise<{
+  message: string;
+  paymentRecord: MaskedPaymentRecordSummary;
+  paymentSummary?: PublicPaymentSummary;
+}> {
   const utrNumber = sanitizeUtrNumber(input.utrNumber);
   const utrErr = validateUtrNumber(utrNumber);
   if (utrErr) throw new Error(utrErr);
@@ -58,24 +92,35 @@ export async function submitPaymentProof(input: {
   }
 
   const screenshotDataUrl = await compressPhotoToDataUrl(input.screenshotFile);
-  const token = input.paymentToken || getPaymentToken(input.applicationId);
+  const token =
+    input.paymentToken || (input.applicationId ? getPaymentToken(input.applicationId) : undefined);
+
+  const body = input.lookupToken
+    ? {
+        lookupToken: input.lookupToken,
+        utrNumber,
+        paymentDate: input.paymentDate.trim(),
+        screenshotDataUrl,
+      }
+    : {
+        applicationId: input.applicationId?.trim().toUpperCase(),
+        paymentToken: token || undefined,
+        contactNumber: input.contactNumber?.trim() || undefined,
+        utrNumber,
+        paymentDate: input.paymentDate.trim(),
+        screenshotDataUrl,
+      };
 
   const res = await apiRequest<{
     message: string;
-    paymentSummary: PublicPaymentSummary;
+    paymentRecord: MaskedPaymentRecordSummary;
+    paymentSummary?: PublicPaymentSummary;
   }>('/api/payments/submit-proof', {
     method: 'POST',
-    body: JSON.stringify({
-      applicationId: input.applicationId.trim().toUpperCase(),
-      paymentToken: token || undefined,
-      contactNumber: input.contactNumber?.trim() || undefined,
-      utrNumber,
-      paymentDate: input.paymentDate.trim(),
-      screenshotDataUrl,
-    }),
+    body: JSON.stringify(body),
   });
 
-  if (res.paymentSummary.paymentToken) {
+  if (res.paymentSummary?.paymentToken && res.paymentSummary.applicationId) {
     setPaymentToken(res.paymentSummary.applicationId, res.paymentSummary.paymentToken);
   }
 
@@ -167,4 +212,33 @@ export async function fetchPaymentAuditLogs(
     },
   );
   return res.logs;
+}
+
+export async function deleteAdminPayment(input: {
+  paymentId: string;
+  reason: string;
+  confirmVerifiedRemoval?: boolean;
+  confirmationText?: string;
+}): Promise<{
+  deletedPaymentId: string;
+  studentName: string;
+  rollNumber: string;
+  wasVerified: boolean;
+  nextStudentPaymentStatus: string;
+  screenshotDeleted: boolean;
+  auditPreserved: boolean;
+  message: string;
+}> {
+  return await apiRequest(
+    `/api/admin/payments/${encodeURIComponent(input.paymentId)}`,
+    {
+      method: 'DELETE',
+      requireAuth: true,
+      body: JSON.stringify({
+        reason: input.reason.replace(/\s+/g, ' ').trim(),
+        confirmVerifiedRemoval: Boolean(input.confirmVerifiedRemoval),
+        confirmationText: input.confirmationText?.trim().toUpperCase(),
+      }),
+    },
+  );
 }

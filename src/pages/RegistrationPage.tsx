@@ -146,7 +146,7 @@ export function RegistrationPage({
             onClick={onCheckPaymentStatus}
             className="mt-2 inline-flex items-center text-xs font-semibold text-[#0891b2] underline-offset-2 hover:underline"
           >
-            Already registered? Pay ₹100 / submit proof / check status
+            Already registered? Check Registration &amp; Payment Status
           </button>
         )}
       </div>

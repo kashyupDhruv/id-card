@@ -5,9 +5,17 @@ import {
   buildUpiPaymentUri,
   computePaymentStats,
   formatInr,
+  getDeletePaymentRules,
   getPaymentStatusMeta,
+  getStudentFacingPaymentStatusLabel,
   isIdCardUnlocked,
+  maskContactNumber,
+  maskStudentName,
+  maskUtrNumber,
+  normalizeContactForLookup,
+  normalizeRollForLookup,
   sanitizeUtrNumber,
+  validateDeletePaymentInput,
   validatePaymentDate,
   validateScreenshotFile,
   validateUtrNumber,
@@ -20,11 +28,11 @@ test('buildUpiPaymentUri encodes official UPI ID, fixed Rs.100 amount, INR curre
     'upi://pay?pa=ravibadgujjarfic@ybl&pn=Bright%20Future%20Computer%20Training%20Centre&am=100.00&cu=INR&tn=BFCTC%20ID%20Registration',
   );
 
-  const withApp = buildUpiPaymentUri('BFCTC-APP-2026-AB12CD');
-  assert.ok(withApp.includes('pa=ravibadgujjarfic@ybl'));
-  assert.ok(withApp.includes('am=100.00'));
-  assert.ok(withApp.includes('cu=INR'));
-  assert.ok(withApp.includes('BFCTC-APP-2026-AB12CD'));
+  const withRoll = buildUpiPaymentUri('Roll BC-441');
+  assert.ok(withRoll.includes('pa=ravibadgujjarfic@ybl'));
+  assert.ok(withRoll.includes('am=100.00'));
+  assert.ok(withRoll.includes('cu=INR'));
+  assert.ok(withRoll.includes('BC-441'));
   assert.equal(PAYMENT_CONFIG.registrationFeeInr, 100);
 });
 
@@ -85,4 +93,104 @@ test('computePaymentStats excludes FREE_ADMIN and unverified records from verifi
   assert.equal(stats.totalVerifiedCollection, 200);
   assert.equal(formatInr(stats.totalVerifiedCollection), '₹200');
   assert.equal(getPaymentStatusMeta('FREE_ADMIN').label, 'Free Admin');
+});
+
+test('lookup normalization handles country codes, leading zeros, mixed case, and spaces', () => {
+  assert.equal(normalizeContactForLookup('9876543210'), '9876543210');
+  assert.equal(normalizeContactForLookup('+91 82856-17922'), '8285617922');
+  assert.equal(normalizeContactForLookup('09876543210'), '9876543210');
+  assert.equal(normalizeContactForLookup('918285617922'), '8285617922');
+  assert.equal(normalizeContactForLookup('12345'), '');
+
+  assert.equal(normalizeRollForLookup('dc- 343'), 'DC-343');
+  assert.equal(normalizeRollForLookup('  Bc-447  '), 'BC-447');
+  assert.equal(normalizeRollForLookup('4099'), '4099');
+});
+
+test('PII masking protects student names, contact numbers, and UTR references', () => {
+  assert.equal(maskStudentName('PRACHI KUMARI'), 'PR**** KU****');
+  assert.equal(maskStudentName('Asha Devi'), 'As** De**');
+  assert.equal(maskStudentName('R K'), '* *');
+  assert.equal(maskStudentName(''), '—');
+
+  assert.equal(maskContactNumber('9876543210'), 'XXXXXX3210');
+  assert.equal(maskContactNumber('+91 82856 17922'), 'XXXXXX7922');
+  assert.equal(maskContactNumber('12'), 'XXXX');
+
+  assert.equal(maskUtrNumber('423155678901'), 'XXXXXXXX8901');
+  assert.equal(maskUtrNumber('1234'), '****');
+  assert.equal(maskUtrNumber(''), '');
+});
+
+test('getStudentFacingPaymentStatusLabel returns exact required status labels', () => {
+  assert.equal(getStudentFacingPaymentStatusLabel('UNPAID'), 'PAYMENT NOT SUBMITTED');
+  assert.equal(
+    getStudentFacingPaymentStatusLabel('PROOF_SUBMITTED'),
+    'PAYMENT VERIFICATION PENDING',
+  );
+  assert.equal(
+    getStudentFacingPaymentStatusLabel('VERIFICATION_PENDING'),
+    'PAYMENT VERIFICATION PENDING',
+  );
+  assert.equal(getStudentFacingPaymentStatusLabel('VERIFIED'), 'PAYMENT VERIFIED');
+  assert.equal(getStudentFacingPaymentStatusLabel('REJECTED'), 'PAYMENT REJECTED');
+  assert.equal(getStudentFacingPaymentStatusLabel('FREE_ADMIN'), 'FREE ADMIN REGISTRATION');
+});
+
+test('getDeletePaymentRules enforces elevated confirmation for VERIFIED and blocks FREE_ADMIN', () => {
+  assert.deepEqual(getDeletePaymentRules('FREE_ADMIN'), {
+    allowed: false,
+    requiresElevatedConfirmation: false,
+    resetsStudentStatusToUnpaid: false,
+    preservesFinancialAudit: false,
+  });
+
+  assert.deepEqual(getDeletePaymentRules('VERIFIED'), {
+    allowed: true,
+    requiresElevatedConfirmation: true,
+    resetsStudentStatusToUnpaid: false,
+    preservesFinancialAudit: true,
+  });
+
+  for (const status of ['UNPAID', 'PROOF_SUBMITTED', 'VERIFICATION_PENDING', 'REJECTED'] as const) {
+    assert.deepEqual(getDeletePaymentRules(status), {
+      allowed: true,
+      requiresElevatedConfirmation: false,
+      resetsStudentStatusToUnpaid: true,
+      preservesFinancialAudit: true,
+    });
+  }
+});
+
+test('validateDeletePaymentInput validates reasons and elevated confirmation strictly', () => {
+  assert.ok(validateDeletePaymentInput({ status: 'FREE_ADMIN', reason: 'cleanup' }));
+  assert.ok(validateDeletePaymentInput({ status: 'REJECTED', reason: 'ab' }));
+  assert.equal(validateDeletePaymentInput({ status: 'REJECTED', reason: 'Duplicate entry' }), null);
+  assert.equal(validateDeletePaymentInput({ status: 'UNPAID', reason: 'Reset draft' }), null);
+
+  assert.ok(
+    validateDeletePaymentInput({
+      status: 'VERIFIED',
+      reason: 'Mistaken duplicate record',
+      confirmVerifiedRemoval: false,
+      confirmationText: 'DELETE',
+    }),
+  );
+  assert.ok(
+    validateDeletePaymentInput({
+      status: 'VERIFIED',
+      reason: 'Mistaken duplicate record',
+      confirmVerifiedRemoval: true,
+      confirmationText: 'nope',
+    }),
+  );
+  assert.equal(
+    validateDeletePaymentInput({
+      status: 'VERIFIED',
+      reason: 'Mistaken duplicate record',
+      confirmVerifiedRemoval: true,
+      confirmationText: 'DELETE',
+    }),
+    null,
+  );
 });

@@ -310,6 +310,140 @@ function requireAdmin(req: Request, res: Response, next: NextFunction): void {
   next();
 }
 
+// Stateless HMAC signing key for opaque student lookup tokens (works across Vercel cold starts, never hardcoded)
+const LOOKUP_TOKEN_SECRET =
+  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
+    ? sha256Hex(`${process.env.SESSION_SECRET}:bfctc-lookup-token-v1`)
+    : DATABASE_URL
+      ? sha256Hex(`${DATABASE_URL}:bfctc-lookup-token-v1`)
+      : sha256Hex(`${SESSION_SECRET}:bfctc-lookup-token-v1`);
+
+const LOOKUP_TOKEN_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+const LOOKUP_RATE_LIMIT_MAX = 20;
+const LOOKUP_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
+const lookupRateBuckets = new Map<string, number[]>();
+
+interface LookupTokenPayload {
+  sid: string;
+  v: 1;
+  exp: number;
+}
+
+function signLookupToken(studentId: string): string {
+  const payload: LookupTokenPayload = {
+    sid: studentId,
+    v: 1,
+    exp: Date.now() + LOOKUP_TOKEN_TTL_MS,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', LOOKUP_TOKEN_SECRET).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifyLookupToken(token: string): string | null {
+  if (!token) return null;
+  const dot = token.indexOf('.');
+  if (dot <= 0) return null;
+  const encoded = token.slice(0, dot);
+  const sig = token.slice(dot + 1);
+  if (!encoded || !sig) return null;
+  const expectedSig = crypto
+    .createHmac('sha256', LOOKUP_TOKEN_SECRET)
+    .update(encoded)
+    .digest('base64url');
+  if (!safeEqualText(sig, expectedSig)) return null;
+  try {
+    const payload = JSON.parse(
+      Buffer.from(encoded, 'base64url').toString('utf8'),
+    ) as LookupTokenPayload;
+    if (
+      !payload ||
+      payload.v !== 1 ||
+      typeof payload.sid !== 'string' ||
+      !isSafeId(payload.sid) ||
+      typeof payload.exp !== 'number' ||
+      Date.now() > payload.exp
+    ) {
+      return null;
+    }
+    return payload.sid;
+  } catch {
+    return null;
+  }
+}
+
+function checkLookupRateLimit(req: Request): boolean {
+  const forwarded = req.headers['x-forwarded-for'];
+  const clientIp =
+    (typeof forwarded === 'string' && forwarded.split(',')[0].trim()) ||
+    req.ip ||
+    req.socket.remoteAddress ||
+    'unknown';
+  const now = Date.now();
+  const cutoff = now - LOOKUP_RATE_LIMIT_WINDOW_MS;
+
+  // Periodic lightweight cleanup to keep memory bounded
+  if (lookupRateBuckets.size > 500) {
+    for (const [key, timestamps] of lookupRateBuckets.entries()) {
+      const fresh = timestamps.filter((t) => t > cutoff);
+      if (fresh.length === 0) {
+        lookupRateBuckets.delete(key);
+      } else {
+        lookupRateBuckets.set(key, fresh);
+      }
+    }
+  }
+
+  const recent = (lookupRateBuckets.get(clientIp) || []).filter((t) => t > cutoff);
+  if (recent.length >= LOOKUP_RATE_LIMIT_MAX) {
+    lookupRateBuckets.set(clientIp, recent);
+    return false;
+  }
+  recent.push(now);
+  lookupRateBuckets.set(clientIp, recent);
+  return true;
+}
+
+function normalizeContactForLookup(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length < 10) return '';
+  return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
+function normalizeRollForLookup(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/\s+/g, '').trim().toUpperCase();
+}
+
+function maskStudentName(name: string): string {
+  const cleaned = name.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '—';
+  return cleaned
+    .split(' ')
+    .map((part) => {
+      if (part.length <= 1) return '*';
+      if (part.length === 2) return `${part[0]}*`;
+      if (part.length === 3) return `${part[0]}**`;
+      return `${part.slice(0, 2)}${'*'.repeat(part.length - 2)}`;
+    })
+    .join(' ');
+}
+
+function maskContactNumber(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length < 4) return 'XXXX';
+  return `XXXXXX${digits.slice(-4)}`;
+}
+
+function maskUtrNumber(utr: string | null | undefined): string {
+  if (!utr) return '';
+  const cleaned = sanitizeUtrNumber(utr);
+  if (!cleaned) return '';
+  if (cleaned.length <= 4) return '****';
+  return `${'X'.repeat(Math.min(cleaned.length - 4, 8))}${cleaned.slice(-4)}`;
+}
+
 // --- Input & Media Validation ---
 
 function sanitizeFullName(raw: unknown): string {
@@ -600,6 +734,63 @@ function mapPublicPaymentSummary(row: JoinedPaymentRow, paymentToken?: string) {
     verifiedAt: row.verified_at instanceof Date ? row.verified_at.toISOString() : null,
     createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : null,
     ...(paymentToken ? { paymentToken } : {}),
+  };
+}
+
+interface LookupPaymentJoinedRow {
+  student_id: string;
+  student_name: string;
+  father_name: string;
+  course: string;
+  roll_number: string;
+  contact_number: string;
+  student_status: string;
+  student_payment_status: string | null;
+  created_by_admin: boolean | null;
+  student_created_at: Date;
+  payment_id: string | null;
+  payment_amount: number | null;
+  payment_method: string | null;
+  upi_id: string | null;
+  receiver_name: string | null;
+  utr_number: string | null;
+  payment_screenshot_media_id: string | null;
+  payment_date: Date | string | null;
+  payment_status: string | null;
+  rejection_reason: string | null;
+  verified_at: Date | null;
+  submitted_at: Date | null;
+  payment_created_at: Date | null;
+}
+
+function mapMaskedPaymentRecordSummary(row: LookupPaymentJoinedRow) {
+  const effectiveStatus = normalizePaymentStatus(row.payment_status || row.student_payment_status);
+  const isFreeAdmin = effectiveStatus === 'FREE_ADMIN' || Boolean(row.created_by_admin);
+  return {
+    lookupToken: signLookupToken(row.student_id),
+    maskedName: maskStudentName(row.student_name),
+    maskedFatherName: row.father_name ? maskStudentName(row.father_name) : '—',
+    maskedContact: maskContactNumber(row.contact_number),
+    rollNumber: row.roll_number,
+    course: row.course,
+    registrationStatus: row.student_status === 'disabled' ? 'disabled' : 'active',
+    paymentStatus: effectiveStatus,
+    paymentAmount: isFreeAdmin ? 0 : Number(row.payment_amount ?? REGISTRATION_FEE_INR),
+    paymentMethod: isFreeAdmin ? 'FREE_ADMIN' : row.payment_method || 'UPI',
+    upiId: row.upi_id || UPI_ID,
+    receiverName: row.receiver_name || UPI_RECEIVER_NAME,
+    maskedUtrNumber: maskUtrNumber(row.utr_number),
+    paymentDate: formatDateOnly(row.payment_date),
+    rejectionReason: row.rejection_reason || '',
+    hasScreenshot: Boolean(row.payment_screenshot_media_id),
+    submittedAt: row.submitted_at instanceof Date ? row.submitted_at.toISOString() : null,
+    verifiedAt: row.verified_at instanceof Date ? row.verified_at.toISOString() : null,
+    createdAt:
+      row.payment_created_at instanceof Date
+        ? row.payment_created_at.toISOString()
+        : row.student_created_at instanceof Date
+          ? row.student_created_at.toISOString()
+          : null,
   };
 }
 
@@ -1030,70 +1221,145 @@ export function createApiApp(): Express {
     }
   });
 
-  // --- Public Student Payment Lookup & Proof Submission ---
+  // --- Public Student Payment Lookup (Read-Only, Masked PII, Rate-Limited) & Proof Submission ---
+
+  const LOOKUP_SELECT_SQL = `
+    SELECT s.id AS student_id,
+           s.full_name AS student_name,
+           s.father_name,
+           s.course,
+           s.roll_number,
+           s.contact_number,
+           s.status AS student_status,
+           s.payment_status AS student_payment_status,
+           s.created_by_admin,
+           s.created_at AS student_created_at,
+           p.payment_id,
+           p.payment_amount,
+           p.payment_method,
+           p.upi_id,
+           p.receiver_name,
+           p.utr_number,
+           p.payment_screenshot_media_id,
+           p.payment_date,
+           p.payment_status,
+           p.rejection_reason,
+           p.verified_at,
+           p.submitted_at,
+           p.created_at AS payment_created_at
+    FROM students s
+    LEFT JOIN bfctc_payments p ON p.student_id = s.id`;
 
   app.post('/api/payments/lookup', async (req, res) => {
-    const applicationId =
-      typeof req.body?.applicationId === 'string'
-        ? req.body.applicationId.trim().toUpperCase()
-        : '';
-    const contactNumber = sanitizeContactNumber(req.body?.contactNumber);
-    const paymentToken =
-      typeof req.body?.paymentToken === 'string' ? req.body.paymentToken.trim() : '';
+    if (!checkLookupRateLimit(req)) {
+      res.status(429).json({
+        error: 'Too many status lookup attempts. Please wait a few minutes and try again.',
+      });
+      return;
+    }
 
-    if (!applicationId) {
-      res.status(400).json({ error: 'Application ID is required.' });
-      return;
-    }
-    if (!contactNumber && !paymentToken) {
-      res.status(400).json({ error: 'Enter your registered Contact Number to view payment status.' });
-      return;
-    }
+    const lookupToken =
+      typeof req.body?.lookupToken === 'string' ? req.body.lookupToken.trim() : '';
+    const method =
+      req.body?.method === 'rollNumber' || req.body?.method === 'contactNumber'
+        ? req.body.method
+        : '';
+    const rawRoll = typeof req.body?.rollNumber === 'string' ? req.body.rollNumber : '';
+    const rawContact = typeof req.body?.contactNumber === 'string' ? req.body.contactNumber : '';
 
     try {
-      const result = await pool.query(
-        `SELECT p.payment_id, p.application_id, p.student_id,
-                s.full_name AS student_name, s.father_name, s.photograph_url AS student_photo_url,
-                s.course, s.roll_number, s.contact_number, s.card_upload_token_hash,
-                s.created_by_admin,
-                p.payment_amount, p.payment_method, p.upi_id, p.receiver_name,
-                p.utr_number, p.payment_screenshot_url, p.payment_screenshot_media_id,
-                p.payment_date, p.payment_status, p.rejection_reason,
-                p.verified_by, p.verified_at, p.submitted_at, p.created_at, p.updated_at
-         FROM bfctc_payments p
-         INNER JOIN students s ON s.id = p.student_id
-         WHERE UPPER(p.application_id) = $1
-         LIMIT 1`,
-        [applicationId],
-      );
-
-      if (result.rowCount === 0) {
-        res.status(404).json({ error: 'No registration found for this Application ID and contact details.' });
+      // Option A: Refresh or open a selected record via opaque HMAC-signed lookupToken
+      if (lookupToken) {
+        const studentId = verifyLookupToken(lookupToken);
+        if (!studentId) {
+          res.status(401).json({
+            error: 'Your lookup session expired. Please search again using your Roll Number or Contact Number.',
+          });
+          return;
+        }
+        const result = await pool.query(`${LOOKUP_SELECT_SQL} WHERE s.id = $1 LIMIT 1`, [
+          studentId,
+        ]);
+        if (result.rowCount === 0) {
+          res.status(404).json({ error: 'No matching student registration was found.' });
+          return;
+        }
+        const records = (result.rows as LookupPaymentJoinedRow[]).map(
+          mapMaskedPaymentRecordSummary,
+        );
+        res.json({ method: 'token', matchCount: records.length, records });
         return;
       }
 
-      const row = result.rows[0] as JoinedPaymentRow & { card_upload_token_hash: string };
-      const storedPhoneDigits = sanitizeContactNumber(row.contact_number);
-      const tokenMatches = Boolean(
-        paymentToken && safeEqualText(sha256Hex(paymentToken), row.card_upload_token_hash),
-      );
-      const phoneMatches = Boolean(contactNumber && storedPhoneDigits === contactNumber);
-
-      if (!tokenMatches && !phoneMatches) {
-        res.status(404).json({ error: 'No registration found for this Application ID and contact details.' });
+      // Option B: Search by Roll Number (case- & space-insensitive, strictly read-only)
+      if (method === 'rollNumber' || (!method && rawRoll.trim())) {
+        const normalizedRoll = normalizeRollForLookup(rawRoll);
+        if (!normalizedRoll || normalizedRoll.length < 1 || normalizedRoll.length > MAX_ROLL_LENGTH) {
+          res.status(400).json({ error: 'Please enter a valid registered Roll Number.' });
+          return;
+        }
+        const result = await pool.query(
+          `${LOOKUP_SELECT_SQL}
+           WHERE UPPER(REGEXP_REPLACE(s.roll_number, '\\s+', '', 'g')) = $1
+           ORDER BY s.created_at DESC
+           LIMIT 5`,
+          [normalizedRoll],
+        );
+        if (!result.rowCount || result.rowCount === 0) {
+          res.status(404).json({
+            error: 'No registration found with that Roll Number. Please check and try again.',
+          });
+          return;
+        }
+        const records = (result.rows as LookupPaymentJoinedRow[]).map(
+          mapMaskedPaymentRecordSummary,
+        );
+        res.json({ method: 'rollNumber', matchCount: records.length, records });
         return;
       }
 
-      res.json({
-        paymentSummary: mapPublicPaymentSummary(row, tokenMatches ? paymentToken : undefined),
+      // Option C: Search by Registered Contact Number (normalized to last 10 digits, strictly read-only)
+      if (method === 'contactNumber' || (!method && rawContact.trim())) {
+        const normalizedContact = normalizeContactForLookup(rawContact);
+        if (!normalizedContact || !/^\d{10}$/.test(normalizedContact)) {
+          res.status(400).json({
+            error: 'Please enter a valid 10-digit registered Contact Number.',
+          });
+          return;
+        }
+        const result = await pool.query(
+          `${LOOKUP_SELECT_SQL}
+           WHERE LENGTH(REGEXP_REPLACE(s.contact_number, '\\D', '', 'g')) >= 10
+             AND RIGHT(REGEXP_REPLACE(s.contact_number, '\\D', '', 'g'), 10) = $1
+           ORDER BY s.created_at DESC
+           LIMIT 20`,
+          [normalizedContact],
+        );
+        if (!result.rowCount || result.rowCount === 0) {
+          res.status(404).json({
+            error: 'No registration found for that Contact Number. Please check and try again.',
+          });
+          return;
+        }
+        const records = (result.rows as LookupPaymentJoinedRow[]).map(
+          mapMaskedPaymentRecordSummary,
+        );
+        res.json({ method: 'contactNumber', matchCount: records.length, records });
+        return;
+      }
+
+      res.status(400).json({
+        error: 'Select Roll Number or Registered Contact Number to check your status.',
       });
     } catch (error) {
       console.error('Payment lookup error:', error);
-      res.status(500).json({ error: 'Unable to check payment status. Please try again.' });
+      res.status(500).json({ error: 'Unable to check registration status. Please try again.' });
     }
   });
 
   app.post('/api/payments/submit-proof', async (req, res) => {
+    const lookupToken =
+      typeof req.body?.lookupToken === 'string' ? req.body.lookupToken.trim() : '';
     const applicationId =
       typeof req.body?.applicationId === 'string'
         ? req.body.applicationId.trim().toUpperCase()
@@ -1103,12 +1369,18 @@ export function createApiApp(): Express {
     const contactNumber = sanitizeContactNumber(req.body?.contactNumber);
     const utrNumber = sanitizeUtrNumber(req.body?.utrNumber);
 
-    if (!applicationId) {
-      res.status(400).json({ error: 'Application ID is required.' });
+    const verifiedStudentId = lookupToken ? verifyLookupToken(lookupToken) : null;
+    if (lookupToken && !verifiedStudentId) {
+      res.status(401).json({
+        error: 'Your lookup session expired. Please search again using your Roll Number or Contact Number.',
+      });
       return;
     }
-    if (!paymentToken && !contactNumber) {
-      res.status(403).json({ error: 'Application verification details are required.' });
+
+    if (!verifiedStudentId && (!applicationId || (!paymentToken && !contactNumber))) {
+      res.status(403).json({
+        error: 'Please look up your registration first before submitting payment proof.',
+      });
       return;
     }
 
@@ -1136,59 +1408,98 @@ export function createApiApp(): Express {
     try {
       await client.query('BEGIN');
 
-      const existingRes = await client.query(
-        `SELECT p.payment_id, p.application_id, p.student_id,
-                s.full_name AS student_name, s.father_name, s.photograph_url AS student_photo_url,
-                s.course, s.roll_number, s.contact_number, s.card_upload_token_hash,
-                s.created_by_admin,
-                p.payment_amount, p.payment_method, p.upi_id, p.receiver_name,
-                p.utr_number, p.payment_screenshot_url, p.payment_screenshot_media_id,
-                p.payment_date, p.payment_status, p.rejection_reason,
-                p.verified_by, p.verified_at, p.submitted_at, p.created_at, p.updated_at
-         FROM bfctc_payments p
-         INNER JOIN students s ON s.id = p.student_id
-         WHERE UPPER(p.application_id) = $1
-         FOR UPDATE OF p, s`,
-        [applicationId],
-      );
+      const existingRes = verifiedStudentId
+        ? await client.query(
+            `SELECT p.payment_id, COALESCE(p.application_id, s.application_id) AS application_id, s.id AS student_id,
+                    s.full_name AS student_name, s.father_name, s.photograph_url AS student_photo_url,
+                    s.course, s.roll_number, s.contact_number, s.status AS student_status,
+                    s.payment_status AS student_payment_status, s.card_upload_token_hash,
+                    s.created_by_admin, s.created_at AS student_created_at,
+                    p.payment_amount, p.payment_method, p.upi_id, p.receiver_name,
+                    p.utr_number, p.payment_screenshot_url, p.payment_screenshot_media_id,
+                    p.payment_date, COALESCE(p.payment_status, s.payment_status) AS payment_status,
+                    p.rejection_reason, p.verified_by, p.verified_at, p.submitted_at,
+                    p.created_at, p.updated_at
+             FROM students s
+             LEFT JOIN bfctc_payments p ON p.student_id = s.id
+             WHERE s.id = $1
+             FOR UPDATE OF s`,
+            [verifiedStudentId],
+          )
+        : await client.query(
+            `SELECT p.payment_id, p.application_id, p.student_id,
+                    s.full_name AS student_name, s.father_name, s.photograph_url AS student_photo_url,
+                    s.course, s.roll_number, s.contact_number, s.status AS student_status,
+                    s.payment_status AS student_payment_status, s.card_upload_token_hash,
+                    s.created_by_admin, s.created_at AS student_created_at,
+                    p.payment_amount, p.payment_method, p.upi_id, p.receiver_name,
+                    p.utr_number, p.payment_screenshot_url, p.payment_screenshot_media_id,
+                    p.payment_date, p.payment_status, p.rejection_reason,
+                    p.verified_by, p.verified_at, p.submitted_at, p.created_at, p.updated_at
+             FROM bfctc_payments p
+             INNER JOIN students s ON s.id = p.student_id
+             WHERE UPPER(p.application_id) = $1
+             FOR UPDATE OF p, s`,
+            [applicationId],
+          );
 
       if (existingRes.rowCount === 0) {
         await client.query('ROLLBACK');
-        res.status(404).json({ error: 'Registration not found for this Application ID.' });
+        res.status(404).json({ error: 'Matching registration not found.' });
         return;
       }
 
-      const row = existingRes.rows[0] as JoinedPaymentRow & { card_upload_token_hash: string };
-      const storedPhoneDigits = sanitizeContactNumber(row.contact_number);
-      const tokenMatches = Boolean(
-        paymentToken && safeEqualText(sha256Hex(paymentToken), row.card_upload_token_hash),
+      const row = existingRes.rows[0] as JoinedPaymentRow & {
+        card_upload_token_hash: string;
+        student_status: string;
+        student_payment_status: string | null;
+        student_created_at: Date;
+      };
+
+      let tokenMatches = false;
+      if (!verifiedStudentId) {
+        const storedPhoneDigits = normalizeContactForLookup(row.contact_number);
+        const inputPhoneDigits = normalizeContactForLookup(contactNumber);
+        tokenMatches = Boolean(
+          paymentToken && safeEqualText(sha256Hex(paymentToken), row.card_upload_token_hash),
+        );
+        const phoneMatches = Boolean(inputPhoneDigits && storedPhoneDigits === inputPhoneDigits);
+        if (!tokenMatches && !phoneMatches) {
+          await client.query('ROLLBACK');
+          res.status(403).json({ error: 'Not authorized to submit payment proof for this registration.' });
+          return;
+        }
+      }
+
+      const effectiveStatus = normalizePaymentStatus(
+        row.payment_status || row.student_payment_status,
       );
-      const phoneMatches = Boolean(contactNumber && storedPhoneDigits === contactNumber);
-
-      if (!tokenMatches && !phoneMatches) {
-        await client.query('ROLLBACK');
-        res.status(403).json({ error: 'Not authorized to submit payment proof for this application.' });
-        return;
-      }
 
       // Only UNPAID and REJECTED applications may submit/resubmit payment proof.
-      if (row.payment_status !== 'UNPAID' && row.payment_status !== 'REJECTED') {
+      if (effectiveStatus !== 'UNPAID' && effectiveStatus !== 'REJECTED') {
         await client.query('ROLLBACK');
         res.status(409).json({
           error:
-            row.payment_status === 'VERIFIED' || row.payment_status === 'FREE_ADMIN'
-              ? 'Payment is already verified for this registration.'
+            effectiveStatus === 'VERIFIED' || effectiveStatus === 'FREE_ADMIN'
+              ? effectiveStatus === 'FREE_ADMIN'
+                ? 'This is a Free Admin Registration. No payment is required.'
+                : 'Payment is already verified for this registration.'
               : 'Your payment proof is already submitted and awaiting administrator verification.',
         });
         return;
       }
+
+      const isCreatingFreshPayment = !row.payment_id;
+      const targetPaymentId = isCreatingFreshPayment
+        ? `pay_${crypto.randomBytes(10).toString('hex')}`
+        : row.payment_id;
 
       // Reject duplicate UTR numbers across all applications
       const dupUtr = await client.query(
         `SELECT 1 FROM bfctc_payments
          WHERE LOWER(utr_number) = LOWER($1) AND payment_id <> $2
          LIMIT 1`,
-        [utrNumber, row.payment_id],
+        [utrNumber, targetPaymentId],
       );
       if (dupUtr.rowCount && dupUtr.rowCount > 0) {
         await client.query('ROLLBACK');
@@ -1200,7 +1511,7 @@ export function createApiApp(): Express {
 
       const newScreenshotId = `scr_${crypto.randomBytes(12).toString('hex')}`;
       const oldScreenshotId = row.payment_screenshot_media_id || '';
-      const screenshotApiUrl = `/api/admin/payments/${encodeURIComponent(row.payment_id)}/screenshot`;
+      const screenshotApiUrl = `/api/admin/payments/${encodeURIComponent(targetPaymentId)}/screenshot`;
 
       // Payment screenshots are strictly private (is_private = TRUE) — never served on public /api/media
       await client.query(
@@ -1208,22 +1519,47 @@ export function createApiApp(): Express {
         [newScreenshotId, parsedScreenshot.image.mimeType, parsedScreenshot.image.buffer],
       );
 
-      const isResubmission = row.payment_status === 'REJECTED';
+      const isResubmission = effectiveStatus === 'REJECTED';
 
-      const updatedPay = await client.query(
-        `UPDATE bfctc_payments
-         SET utr_number = $1,
-             payment_date = $2::date,
-             payment_screenshot_media_id = $3,
-             payment_screenshot_url = $4,
-             payment_status = 'VERIFICATION_PENDING',
-             rejection_reason = '',
-             submitted_at = NOW(),
-             updated_at = NOW()
-         WHERE payment_id = $5
-         RETURNING payment_date, payment_status, rejection_reason, submitted_at, verified_at, updated_at`,
-        [utrNumber, dateCheck.dateStr, newScreenshotId, screenshotApiUrl, row.payment_id],
-      );
+      const updatedPay = isCreatingFreshPayment
+        ? await client.query(
+            `INSERT INTO bfctc_payments (
+               payment_id, application_id, student_id, payment_amount, payment_method,
+               upi_id, receiver_name, utr_number, payment_date, payment_screenshot_media_id,
+               payment_screenshot_url, payment_status, rejection_reason, submitted_at, updated_at
+             ) VALUES (
+               $1, $2, $3, $4, 'UPI', $5, $6, $7, $8::date, $9, $10, 'VERIFICATION_PENDING', '', NOW(), NOW()
+             )
+             RETURNING payment_date, payment_status, rejection_reason, submitted_at, verified_at, updated_at`,
+            [
+              targetPaymentId,
+              row.application_id,
+              row.student_id,
+              REGISTRATION_FEE_INR,
+              UPI_ID,
+              UPI_RECEIVER_NAME,
+              utrNumber,
+              dateCheck.dateStr,
+              newScreenshotId,
+              screenshotApiUrl,
+            ],
+          )
+        : await client.query(
+            `UPDATE bfctc_payments
+             SET utr_number = $1,
+                 payment_date = $2::date,
+                 payment_screenshot_media_id = $3,
+                 payment_screenshot_url = $4,
+                 payment_status = 'VERIFICATION_PENDING',
+                 rejection_reason = '',
+                 submitted_at = NOW(),
+                 updated_at = NOW()
+             WHERE payment_id = $5
+             RETURNING payment_date, payment_status, rejection_reason, submitted_at, verified_at, updated_at`,
+            [utrNumber, dateCheck.dateStr, newScreenshotId, screenshotApiUrl, targetPaymentId],
+          );
+
+      row.payment_id = targetPaymentId;
 
       await client.query(
         `UPDATE students
@@ -1242,11 +1578,48 @@ export function createApiApp(): Express {
         studentId: row.student_id,
         action: isResubmission ? 'RESUBMITTED' : 'PROOF_SUBMITTED',
         actorType: 'student',
-        actorId: row.application_id,
+        actorId: row.roll_number,
         reason: `Submitted UTR ${utrNumber} dated ${dateCheck.dateStr}.`,
       });
 
       await client.query('COMMIT');
+
+      const mergedLookup: LookupPaymentJoinedRow = {
+        student_id: row.student_id,
+        student_name: row.student_name,
+        father_name: row.father_name,
+        course: row.course,
+        roll_number: row.roll_number,
+        contact_number: row.contact_number,
+        student_status: row.student_status,
+        student_payment_status: 'VERIFICATION_PENDING',
+        created_by_admin: row.created_by_admin,
+        student_created_at: row.student_created_at,
+        payment_id: row.payment_id,
+        payment_amount: row.payment_amount,
+        payment_method: row.payment_method,
+        upi_id: row.upi_id,
+        receiver_name: row.receiver_name,
+        utr_number: utrNumber,
+        payment_screenshot_media_id: newScreenshotId,
+        payment_date: updatedPay.rows[0].payment_date,
+        payment_status: 'VERIFICATION_PENDING',
+        rejection_reason: '',
+        verified_at: updatedPay.rows[0].verified_at,
+        submitted_at: updatedPay.rows[0].submitted_at,
+        payment_created_at: row.created_at,
+      };
+
+      const paymentRecord = mapMaskedPaymentRecordSummary(mergedLookup);
+
+      if (verifiedStudentId) {
+        res.json({
+          message:
+            'Your payment proof has been submitted successfully. Your ID card registration is awaiting administrative verification.',
+          paymentRecord,
+        });
+        return;
+      }
 
       const merged: JoinedPaymentRow = {
         ...row,
@@ -1264,6 +1637,7 @@ export function createApiApp(): Express {
       res.json({
         message:
           'Your payment proof has been submitted successfully. Your ID card registration is awaiting administrative verification.',
+        paymentRecord,
         paymentSummary: mapPublicPaymentSummary(merged, tokenMatches ? paymentToken : undefined),
       });
     } catch (error) {
@@ -1730,6 +2104,206 @@ export function createApiApp(): Express {
     }
   });
 
+  app.delete('/api/admin/payments/:paymentId', requireAdmin, async (req, res) => {
+    const paymentId = req.params.paymentId;
+    if (!isSafeId(paymentId)) {
+      res.status(400).json({ error: 'Invalid payment ID.' });
+      return;
+    }
+
+    const reason =
+      typeof req.body?.reason === 'string' ? req.body.reason.replace(/\s+/g, ' ').trim() : '';
+    const confirmVerifiedRemoval = req.body?.confirmVerifiedRemoval === true;
+    const confirmationText =
+      typeof req.body?.confirmationText === 'string'
+        ? req.body.confirmationText.trim().toUpperCase()
+        : '';
+
+    const admin = (req as Request & { admin: SessionPayload }).admin;
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const existingRes = await client.query(
+        `SELECT p.payment_id, p.application_id, p.student_id, p.payment_amount, p.payment_status,
+                p.utr_number, p.payment_date, p.payment_screenshot_media_id,
+                p.verified_by, p.verified_at,
+                s.roll_number, s.full_name AS student_name, s.payment_status AS student_payment_status,
+                s.created_by_admin
+         FROM bfctc_payments p
+         INNER JOIN students s ON s.id = p.student_id
+         WHERE p.payment_id = $1
+         FOR UPDATE OF p, s`,
+        [paymentId],
+      );
+
+      if (existingRes.rowCount === 0) {
+        await client.query('ROLLBACK');
+        res.status(404).json({ error: 'Payment record not found.' });
+        return;
+      }
+
+      const row = existingRes.rows[0] as {
+        payment_id: string;
+        application_id: string;
+        student_id: string;
+        payment_amount: number;
+        payment_status: string;
+        utr_number: string | null;
+        payment_date: Date | string | null;
+        payment_screenshot_media_id: string | null;
+        verified_by: string | null;
+        verified_at: Date | null;
+        roll_number: string;
+        student_name: string;
+        student_payment_status: string;
+        created_by_admin: boolean;
+      };
+
+      const effectiveStatus = normalizePaymentStatus(row.payment_status);
+
+      if (effectiveStatus === 'FREE_ADMIN' || row.created_by_admin) {
+        await client.query('ROLLBACK');
+        res.status(409).json({
+          error: 'Free Admin registrations have no payment submission to delete.',
+        });
+        return;
+      }
+
+      const isVerified = effectiveStatus === 'VERIFIED';
+      const minReasonLen = isVerified ? 5 : 3;
+      if (reason.length < minReasonLen) {
+        await client.query('ROLLBACK');
+        res.status(400).json({
+          error: `Please provide a clear deletion reason (at least ${minReasonLen} characters).`,
+        });
+        return;
+      }
+      if (reason.length > 300) {
+        await client.query('ROLLBACK');
+        res.status(400).json({ error: 'Deletion reason must not exceed 300 characters.' });
+        return;
+      }
+
+      if (isVerified) {
+        if (!confirmVerifiedRemoval || confirmationText !== 'DELETE') {
+          await client.query('ROLLBACK');
+          res.status(400).json({
+            error:
+              'Deleting a verified payment record requires elevated confirmation. Check the acknowledgment box and type DELETE.',
+          });
+          return;
+        }
+      }
+
+      // Build immutable minimal audit record BEFORE removing the submission row
+      const payDateStr = formatDateOnly(row.payment_date) || 'N/A';
+      const verifiedAtIso =
+        row.verified_at instanceof Date ? row.verified_at.toISOString() : 'N/A';
+      const auditReason = isVerified
+        ? [
+            `Deleted verified payment record`,
+            `Amount: ₹${Number(row.payment_amount || REGISTRATION_FEE_INR)}`,
+            `UTR: ${row.utr_number || 'N/A'}`,
+            `PayDate: ${payDateStr}`,
+            `VerifiedBy: ${row.verified_by || 'N/A'}`,
+            `VerifiedAt: ${verifiedAtIso}`,
+            `AdminReason: ${reason}`,
+            `No refund issued; student VERIFIED status preserved.`,
+          ].join(' | ')
+        : [
+            `Deleted payment submission`,
+            `PreviousStatus: ${effectiveStatus}`,
+            `UTR: ${row.utr_number || 'N/A'}`,
+            `PayDate: ${payDateStr}`,
+            `AdminReason: ${reason}`,
+            `Student workflow reset to UNPAID (PAYMENT NOT SUBMITTED).`,
+          ].join(' | ');
+
+      await recordPaymentAudit(client, {
+        paymentId: row.payment_id,
+        applicationId: row.application_id,
+        studentId: row.student_id,
+        action: isVerified ? 'VERIFIED_PAYMENT_DELETED' : 'PAYMENT_DELETED',
+        actorType: 'admin',
+        actorId: admin.email,
+        reason: auditReason,
+      });
+
+      // Remove ONLY the selected payment record (never touches students table deletion, IDs, photos, or cards)
+      const deletedRes = await client.query(
+        `DELETE FROM bfctc_payments WHERE payment_id = $1`,
+        [row.payment_id],
+      );
+      if (deletedRes.rowCount !== 1) {
+        await client.query('ROLLBACK');
+        res.status(500).json({ error: 'Unable to delete payment record safely.' });
+        return;
+      }
+
+      // For unpaid / unverified / rejected records, return student payment workflow to UNPAID (PAYMENT NOT SUBMITTED).
+      // For VERIFIED records, preserve the verified student status intact!
+      let nextStudentPaymentStatus = row.student_payment_status;
+      if (!isVerified) {
+        await client.query(
+          `UPDATE students
+           SET payment_status = 'UNPAID', updated_at = NOW()
+           WHERE id = $1 AND payment_status <> 'FREE_ADMIN' AND payment_status <> 'VERIFIED'`,
+          [row.student_id],
+        );
+        nextStudentPaymentStatus = 'UNPAID';
+      }
+
+      // Delete associated payment screenshot ONLY if it is a private payment screenshot (scr_*)
+      // and is not referenced by any other payment record or student profile/card.
+      let screenshotDeleted = false;
+      const screenshotMediaId = (row.payment_screenshot_media_id || '').trim();
+      if (screenshotMediaId && screenshotMediaId.startsWith('scr_') && isSafeId(screenshotMediaId)) {
+        const payRefCheck = await client.query(
+          `SELECT COUNT(*)::int AS cnt FROM bfctc_payments WHERE payment_screenshot_media_id = $1`,
+          [screenshotMediaId],
+        );
+        const studentRefCheck = await client.query(
+          `SELECT COUNT(*)::int AS cnt
+           FROM students
+           WHERE POSITION($1 IN COALESCE(photograph_url, '')) > 0
+              OR POSITION($1 IN COALESCE(id_card_url, '')) > 0`,
+          [screenshotMediaId],
+        );
+        const totalRefs =
+          Number(payRefCheck.rows[0]?.cnt ?? 0) + Number(studentRefCheck.rows[0]?.cnt ?? 0);
+        if (totalRefs === 0) {
+          const delMedia = await client.query(
+            `DELETE FROM media_assets WHERE id = $1 AND is_private = TRUE`,
+            [screenshotMediaId],
+          );
+          screenshotDeleted = Boolean(delMedia.rowCount && delMedia.rowCount > 0);
+        }
+      }
+
+      await client.query('COMMIT');
+
+      res.json({
+        deletedPaymentId: row.payment_id,
+        studentName: row.student_name,
+        rollNumber: row.roll_number,
+        wasVerified: isVerified,
+        nextStudentPaymentStatus,
+        screenshotDeleted,
+        auditPreserved: true,
+        message: isVerified
+          ? `Removed verified payment proof record for ${row.student_name} (${row.roll_number}). A financial audit record was preserved, no refund was issued, and the student's VERIFIED status was kept intact.`
+          : `Deleted payment submission for ${row.student_name} (${row.roll_number}). Student status returned to PAYMENT NOT SUBMITTED so fresh payment proof can be submitted.`,
+      });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      console.error('Delete payment error:', error);
+      res.status(500).json({ error: 'Unable to delete payment record. No changes were applied.' });
+    } finally {
+      client.release();
+    }
+  });
+
   // --- Admin Free Student ID Creation (bypasses Rs.100 payment completely) ---
 
   app.post('/api/admin/students/free', requireAdmin, async (req, res) => {
@@ -1863,6 +2437,191 @@ export function createApiApp(): Express {
     } catch (error) {
       console.error('List students error:', error);
       res.status(500).json({ error: 'Unable to fetch student records.' });
+    }
+  });
+
+  // Strictly READ-ONLY bulk export metadata (zero writes, zero sensitive fields).
+  app.get('/api/admin/export/meta', requireAdmin, async (_req, res) => {
+    try {
+      const [summaryRes, batchesRes, coursesRes] = await Promise.all([
+        pool.query(
+          `SELECT
+             COUNT(*) FILTER (WHERE status = 'active')::int AS total_active,
+             COUNT(*) FILTER (
+               WHERE status = 'active'
+                 AND payment_status IN ('VERIFIED', 'FREE_ADMIN')
+                 AND id_card_url IS NOT NULL AND id_card_url <> ''
+             )::int AS total_eligible,
+             COUNT(*) FILTER (
+               WHERE status = 'active'
+                 AND payment_status IN ('VERIFIED', 'FREE_ADMIN')
+                 AND (id_card_url IS NULL OR id_card_url = '')
+             )::int AS approved_without_card
+           FROM students`,
+        ),
+        pool.query(
+          `SELECT
+             TO_CHAR(created_at, 'YYYY-MM') AS batch,
+             COUNT(*) FILTER (
+               WHERE status = 'active'
+                 AND payment_status IN ('VERIFIED', 'FREE_ADMIN')
+                 AND id_card_url IS NOT NULL AND id_card_url <> ''
+             )::int AS eligible_count,
+             COUNT(*)::int AS total_count
+           FROM students
+           WHERE created_at IS NOT NULL
+           GROUP BY 1
+           ORDER BY 1 DESC`,
+        ),
+        pool.query(
+          `SELECT
+             course,
+             COUNT(*)::int AS eligible_count
+           FROM students
+           WHERE status = 'active'
+             AND payment_status IN ('VERIFIED', 'FREE_ADMIN')
+             AND id_card_url IS NOT NULL AND id_card_url <> ''
+           GROUP BY 1
+           ORDER BY 2 DESC, 1 ASC`,
+        ),
+      ]);
+
+      const summary = summaryRes.rows[0] as {
+        total_active: number;
+        total_eligible: number;
+        approved_without_card: number;
+      };
+
+      res.json({
+        totalActive: Number(summary?.total_active ?? 0),
+        totalEligible: Number(summary?.total_eligible ?? 0),
+        approvedWithoutCard: Number(summary?.approved_without_card ?? 0),
+        batches: (batchesRes.rows as { batch: string; eligible_count: number; total_count: number }[]).map(
+          (r) => ({
+            batch: r.batch,
+            eligibleCount: Number(r.eligible_count ?? 0),
+            totalCount: Number(r.total_count ?? 0),
+          }),
+        ),
+        courses: (coursesRes.rows as { course: string; eligible_count: number }[]).map((r) => ({
+          course: r.course,
+          eligibleCount: Number(r.eligible_count ?? 0),
+        })),
+      });
+    } catch (error) {
+      console.error('Export metadata error:', error);
+      res.status(500).json({ error: 'Unable to load export metadata.' });
+    }
+  });
+
+  // Strictly READ-ONLY paginated export query for eligible approved students with generated ID cards.
+  // Never performs INSERT/UPDATE/DELETE and never returns passwords, credentials, UPI info, or payment screenshots.
+  app.get('/api/admin/export/students', requireAdmin, async (req, res) => {
+    const rawPage = Number.parseInt(String(req.query.page ?? '1'), 10);
+    const rawPageSize = Number.parseInt(String(req.query.pageSize ?? '100'), 10);
+    const page = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1;
+    const pageSize =
+      Number.isFinite(rawPageSize) && rawPageSize >= 1 ? Math.min(rawPageSize, 200) : 100;
+
+    const course = typeof req.query.course === 'string' ? req.query.course.trim() : 'all';
+    const batch = typeof req.query.batch === 'string' ? req.query.batch.trim() : 'all';
+    const fromDate =
+      typeof req.query.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.from)
+        ? req.query.from
+        : '';
+    const toDate =
+      typeof req.query.to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.to)
+        ? req.query.to
+        : '';
+
+    const whereClauses: string[] = [
+      `status = 'active'`,
+      `payment_status IN ('VERIFIED', 'FREE_ADMIN')`,
+    ];
+    const params: unknown[] = [];
+
+    if (course && course !== 'all') {
+      if (!APPROVED_COURSES.has(course)) {
+        res.status(400).json({ error: 'Invalid course filter.' });
+        return;
+      }
+      params.push(course);
+      whereClauses.push(`course = $${params.length}`);
+    }
+
+    if (batch && batch !== 'all') {
+      if (!/^\d{4}-\d{2}$/.test(batch)) {
+        res.status(400).json({ error: 'Invalid batch filter.' });
+        return;
+      }
+      params.push(batch);
+      whereClauses.push(`TO_CHAR(created_at, 'YYYY-MM') = $${params.length}`);
+    }
+
+    if (fromDate) {
+      params.push(fromDate);
+      whereClauses.push(`created_at::date >= $${params.length}::date`);
+    }
+
+    if (toDate) {
+      params.push(toDate);
+      whereClauses.push(`created_at::date <= $${params.length}::date`);
+    }
+
+    const baseWhereSql = whereClauses.join(' AND ');
+    const eligibleWhereSql = `${baseWhereSql} AND id_card_url IS NOT NULL AND id_card_url <> ''`;
+
+    try {
+      const [countRes, missingCardRes] = await Promise.all([
+        pool.query(`SELECT COUNT(*)::int AS total FROM students WHERE ${eligibleWhereSql}`, params),
+        pool.query(
+          `SELECT COUNT(*)::int AS missing_count FROM students WHERE ${baseWhereSql} AND (id_card_url IS NULL OR id_card_url = '')`,
+          params,
+        ),
+      ]);
+
+      const total = Number(countRes.rows[0]?.total ?? 0);
+      const approvedWithoutCard = Number(missingCardRes.rows[0]?.missing_count ?? 0);
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+      const offset = (page - 1) * pageSize;
+
+      const listParams = [...params, pageSize, offset];
+      const rowsRes = await pool.query(
+        `SELECT id, application_id, full_name, father_name, course, roll_number, contact_number,
+                photograph_url, id_card_url, status, payment_status, created_at,
+                TO_CHAR(created_at, 'YYYY-MM') AS batch
+         FROM students
+         WHERE ${eligibleWhereSql}
+         ORDER BY created_at ASC, id ASC
+         LIMIT $${listParams.length - 1} OFFSET $${listParams.length}`,
+        listParams,
+      );
+
+      res.json({
+        students: rowsRes.rows.map((r) => ({
+          id: String(r.id),
+          applicationId: String(r.application_id || ''),
+          fullName: String(r.full_name || ''),
+          fatherName: String(r.father_name || ''),
+          course: String(r.course || ''),
+          rollNumber: String(r.roll_number || ''),
+          contactNumber: String(r.contact_number || ''),
+          photographURL: String(r.photograph_url || ''),
+          idCardURL: String(r.id_card_url || ''),
+          status: r.status === 'disabled' ? 'disabled' : 'active',
+          paymentStatus: normalizePaymentStatus(String(r.payment_status || 'UNPAID')),
+          createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : null,
+          batch: String(r.batch || ''),
+        })),
+        page,
+        pageSize,
+        total,
+        totalPages,
+        approvedWithoutCard,
+      });
+    } catch (error) {
+      console.error('Export students page error:', error);
+      res.status(500).json({ error: 'Unable to fetch eligible student records for export.' });
     }
   });
 

@@ -34,10 +34,7 @@ function parseHashRoute(hash: string): AppRoute {
   if (parts.length === 0) return { page: 'home' };
   if (parts[0] === 'register') return { page: 'register' };
   if (parts[0] === 'payment') {
-    return {
-      page: 'payment',
-      applicationId: parts[1] ? decodeURIComponent(parts[1]) : undefined,
-    };
+    return { page: 'payment' };
   }
   if (parts[0] === 'success') return { page: 'success' };
   if (parts[0] === 'preview') {
@@ -64,9 +61,7 @@ function routeToHash(route: AppRoute): string {
     case 'register':
       return '#/register';
     case 'payment':
-      return route.applicationId
-        ? `#/payment/${encodeURIComponent(route.applicationId)}`
-        : '#/payment';
+      return '#/payment';
     case 'success':
       return '#/success';
     case 'preview':
@@ -227,15 +222,9 @@ function PortalApp() {
     }
 
     if (route.page === 'payment') {
-      const matchedSummary =
-        route.summary ??
-        (activePaymentSummary &&
-        (!route.applicationId || activePaymentSummary.applicationId === route.applicationId)
-          ? activePaymentSummary
-          : null);
+      const matchedSummary = route.summary ?? activePaymentSummary ?? null;
       return (
         <PaymentPage
-          initialApplicationId={route.applicationId ?? matchedSummary?.applicationId ?? ''}
           initialSummary={matchedSummary}
           onSummaryUpdated={(summary) => setActivePaymentSummary(summary)}
           onNavigate={navigate}
